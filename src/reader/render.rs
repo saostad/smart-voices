@@ -6,14 +6,14 @@
 //!
 //! Efficiency (owner rules: nothing costs until the panel is shown, shape text
 //! only when it changes, draw only visible rows):
-//! - each chunk owns one [`Buffer`], shaped once in [`Painter::set_playlist`]
-//!   and again on [`Painter::resize`] only when the shaped width changed;
+//! - each chunk owns one [`Buffer`]; the visible rows are shaped in
+//!   [`Painter::set_playlist`], while offscreen rows shape lazily in
+//!   [`Painter::paint`] as they become visible;
 //! - [`Painter::set_highlight`] re-styles and re-shapes only the old and new
 //!   current rows, and is a no-op when the `(current, word)` pair is unchanged;
-//! - [`Painter::paint`] never shapes a row: it fills the background, draws
-//!   only rows intersecting the visible list area, and clips every pixel. The
-//!   footer label is the only text shaped from `paint`, and only when
-//!   its text changed (there is no earlier hook: it arrives with the frame).
+//! - [`Painter::paint`] fills the background, shapes only newly visible rows,
+//!   draws only rows intersecting the visible list area, and clips every
+//!   pixel. The footer label is also shaped only when its text changes.
 //! - row base colors (`secondary` before the current row, `text` otherwise)
 //!   are a paint-time [`Buffer::draw`] parameter, so moving the current row
 //!   never re-shapes the rows in between.
@@ -32,6 +32,7 @@ const FONT_SIZE: f32 = 15.0;
 const LINE_HEIGHT: f32 = 21.0;
 const LABEL_SIZE: f32 = 13.0;
 const LABEL_LINE: f32 = 18.0;
+const INITIAL_SHAPED_ROWS: usize = 8;
 
 /// Panel colors (`0x00RRGGBB`, matching the pixel buffer format).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,6 +302,7 @@ fn fill_triangle(
 struct Row {
     buffer: Buffer,
     text: String,
+    shaped: bool,
 }
 
 /// Rich spans for the current row: every word plain except `highlight`, which
@@ -394,13 +396,14 @@ impl Painter {
         })
     }
 
-    /// Replace the playlist: one buffer per chunk, all shaped once.
+    /// Replace the playlist: one buffer per chunk, with only the rows that can
+    /// be visible in the initial panel shaped eagerly.
     pub fn set_playlist(&mut self, chunks: &[String]) {
         let metrics = self.row_metrics();
         let wrap = self.wrap_width_px();
         self.rows.clear();
         self.rows.reserve(chunks.len());
-        for chunk in chunks {
+        for (index, chunk) in chunks.iter().enumerate() {
             let mut buffer = Buffer::new(&mut self.font_system, metrics);
             // Word wrap, falling back to glyph wrap so long tokens can't run
             // past the padding.
@@ -409,10 +412,14 @@ impl Painter {
             // No forced alignment: with `Advanced` shaping, RTL chunks come
             // out right-aligned and shaped.
             buffer.set_text(chunk, &Attrs::new(), Shaping::Advanced, None);
-            buffer.shape_until_scroll(&mut self.font_system, false);
+            let shaped = index < INITIAL_SHAPED_ROWS;
+            if shaped {
+                buffer.shape_until_scroll(&mut self.font_system, false);
+            }
             self.rows.push(Row {
                 buffer,
                 text: chunk.clone(),
+                shaped,
             });
         }
         self.highlight = (None, None);
@@ -437,7 +444,9 @@ impl Painter {
             for row in &mut self.rows {
                 row.buffer.set_metrics(metrics);
                 row.buffer.set_size(Some(wrap), None);
-                row.buffer.shape_until_scroll(&mut self.font_system, false);
+                if row.shaped {
+                    row.buffer.shape_until_scroll(&mut self.font_system, false);
+                }
             }
             let label_metrics = self.label_metrics();
             self.label.set_metrics(label_metrics);
@@ -511,6 +520,7 @@ impl Painter {
         self.can_next = frame.can_next;
         self.can_play_pause = frame.can_play_pause;
         self.accent = frame.theme.accent;
+        self.shape_visible_rows();
         fill_rect(pixels, w, h, Rect { x: 0, y: 0, w, h }, frame.theme.bg);
         self.paint_rows(frame, pixels);
         self.paint_footer(frame, pixels);
@@ -593,6 +603,7 @@ impl Painter {
             }
         }
         row.buffer.shape_until_scroll(&mut self.font_system, false);
+        row.shaped = true;
         #[cfg(test)]
         {
             self.reshapes += 1;
@@ -612,8 +623,15 @@ impl Painter {
         let mut top = pad;
         for row in &self.rows {
             let mut text_h = min_h;
-            for run in row.buffer.layout_runs() {
-                text_h = text_h.max(run.line_top + run.line_height);
+            if row.shaped {
+                for run in row.buffer.layout_runs() {
+                    text_h = text_h.max(run.line_top + run.line_height);
+                }
+            } else {
+                let estimated_chars = row.text.chars().count().max(1) as f32;
+                let average_width = self.row_metrics().font_size * 0.55;
+                let lines = (estimated_chars * average_width / self.wrap_width_px()).ceil();
+                text_h = min_h * lines.max(1.0);
             }
             let box_h = text_h.ceil() as i32 + 2 * inner;
             self.row_tops.push(top);
@@ -625,6 +643,40 @@ impl Painter {
         } else {
             top - gap + pad
         };
+    }
+
+    fn shape_visible_rows(&mut self) {
+        let list_h = self.list_height_px();
+        if list_h <= 0 {
+            return;
+        }
+        for _ in 0..2 {
+            let mut shape = Vec::new();
+            for (index, (&top, &height)) in self.row_tops.iter().zip(&self.row_heights).enumerate()
+            {
+                let screen_top = (top as f32 - self.scroll).round() as i32;
+                if screen_top < list_h
+                    && screen_top + height > 0
+                    && self.rows.get(index).is_some_and(|row| !row.shaped)
+                {
+                    shape.push(index);
+                }
+            }
+            if shape.is_empty() {
+                break;
+            }
+            for index in shape {
+                let row = &mut self.rows[index];
+                row.buffer.shape_until_scroll(&mut self.font_system, false);
+                row.shaped = true;
+                #[cfg(test)]
+                {
+                    self.reshapes += 1;
+                }
+            }
+            self.relayout();
+            self.clamp_scroll();
+        }
     }
 
     fn paint_rows(&mut self, frame: &Frame, pixels: &mut [u32]) {
@@ -1425,6 +1477,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn offscreen_rows_shape_only_when_visible() {
+        let Some(mut painter) = painter() else {
+            return;
+        };
+        painter.resize(440, 160, 1.0);
+        let chunks: Vec<String> = (0..20)
+            .map(|index| format!("Row {index} with enough text to occupy a reading-panel row."))
+            .collect();
+        painter.set_playlist(&chunks);
+        assert!(painter.rows[0].shaped);
+        assert!(painter.rows[INITIAL_SHAPED_ROWS].shaped == false);
+
+        painter.scroll_by(painter.row_tops[12] as f32);
+        painter.paint(&test_frame(&Theme::light()), &mut vec![0; 440 * 160]);
+        assert!(painter.rows[12].shaped);
     }
 
     #[test]

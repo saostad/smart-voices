@@ -337,6 +337,7 @@ impl AudioSink {
             return None;
         }
         let device = cpal::default_host().default_output_device()?;
+        let supported = device.default_output_config().ok()?;
         let device = match describe_output_device(&device) {
             Ok(device) => device,
             Err(err) => {
@@ -346,6 +347,8 @@ impl AudioSink {
                 return None;
             }
         };
+        self.channels = supported.channels();
+        self.sample_rate = supported.sample_rate();
         let settings = current_settings("no_wake_up");
         let wake_up_ms = settings
             .output_profile(&device.name, device.id.as_deref())
@@ -354,6 +357,14 @@ impl AudioSink {
             device,
             lead: std::time::Duration::from_millis(u64::from(wake_up_ms)),
         })
+    }
+
+    /// Start a configured wake-up period at the controller's request, before
+    /// speech synthesis begins. The returned rate is the real output rate so
+    /// the silence does not need to be guessed from a voice model.
+    pub(crate) fn start_wake_up(&mut self) -> Option<(OutputWakeUp, u32)> {
+        let wake = self.wake_up()?;
+        (!wake.lead.is_zero()).then_some((wake, self.sample_rate))
     }
 
     /// Queue mono `samples` at `sample_rate` Hz for gapless playback,

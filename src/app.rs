@@ -44,6 +44,7 @@ use crate::pipeline::prepare;
 use crate::player::{Player, PlayerConfig, PlayerEvent, PlayerState, Synth};
 use crate::pronounce::{Pronunciations, pronunciations_path};
 use crate::reader::model::ReaderModel;
+use crate::reader::render::Painter;
 use crate::reader::window::{PanelAction, ReaderWindow};
 use crate::sanitize::SanitizerOptions;
 use crate::settings::{Settings, settings_path};
@@ -52,7 +53,6 @@ use crate::zonos::{ZONOS_VOICES, ZonosVoiceGroup};
 
 /// Events forwarded into the event loop from worker threads and the
 /// tray/menu global handlers.
-#[derive(Debug)]
 enum AppEvent {
     Player(u64, PlayerEvent),
     Clipboard(ClipboardEvent),
@@ -66,6 +66,7 @@ enum AppEvent {
     DownloadStarted(ModelId),
     DownloadProgress(ModelId, u64, Option<u64>),
     DownloadDone(Result<(), String>),
+    ReaderPainter(Result<Painter, String>),
     /// A request from the HTTP API or CLI; the reply goes back on the channel.
     Control(ControlRequest, mpsc::Sender<Result<Value, ControlError>>),
 }
@@ -417,6 +418,10 @@ struct App {
     /// Reading panel state, driven by every player event.
     reader_model: ReaderModel,
     reader: Option<ReaderWindow>,
+    /// Font database and glyph cache warmed off the event loop and reused
+    /// across panel opens instead of rescanning installed fonts each time.
+    reader_painter: Option<Painter>,
+    reader_painter_pending: bool,
     /// When to auto-hide the panel after the reading ended.
     reader_hide_at: Option<Instant>,
     /// Opened from the menu: never auto-hide.
@@ -576,6 +581,8 @@ impl App {
             open_reader_item: None,
             reader_model: ReaderModel::new(),
             reader: None,
+            reader_painter: None,
+            reader_painter_pending: false,
             reader_hide_at: None,
             reader_pinned: false,
             reader_failed_reading: None,
@@ -1519,7 +1526,13 @@ impl App {
     fn open_reader(&mut self, event_loop: &ActiveEventLoop) {
         if self.reader.is_none() {
             let now = Instant::now();
-            match ReaderWindow::open(event_loop, &self.reader_model, now, self.reader_position) {
+            match ReaderWindow::open(
+                event_loop,
+                &self.reader_model,
+                now,
+                self.reader_position,
+                self.reader_painter.take(),
+            ) {
                 Ok(window) => self.reader = Some(window),
                 Err(message) => {
                     self.show_error(&message);
@@ -1559,10 +1572,25 @@ impl App {
     /// and clear the hide timer and the pinned flag.
     fn close_reader(&mut self) {
         if let Some(reader) = self.reader.take() {
-            self.reader_position = reader.position().or(self.reader_position);
+            let (position, painter) = reader.into_parts();
+            self.reader_position = position.or(self.reader_position);
+            let mut painter = painter;
+            painter.set_playlist(&[]);
+            self.reader_painter = Some(painter);
         }
         self.reader_hide_at = None;
         self.reader_pinned = false;
+    }
+
+    fn prewarm_reader_painter(&mut self) {
+        if self.reader_painter.is_some() || self.reader_painter_pending {
+            return;
+        }
+        self.reader_painter_pending = true;
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let _ = proxy.send_event(AppEvent::ReaderPainter(Painter::new()));
+        });
     }
 
     /// "Show Reading Panel" menu item: show the panel even when idle, and keep
@@ -2468,6 +2496,7 @@ impl ApplicationHandler<AppEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         // Zero CPU when idle: wake only for new events.
         event_loop.set_control_flow(ControlFlow::Wait);
+        self.prewarm_reader_painter();
         if self.tray.is_some() {
             return;
         }
@@ -2500,6 +2529,14 @@ impl ApplicationHandler<AppEvent> for App {
                 self.on_download_progress(model, done, total)
             }
             AppEvent::DownloadDone(result) => self.on_download_done(result),
+            AppEvent::ReaderPainter(result) => {
+                self.reader_painter_pending = false;
+                match result {
+                    Ok(painter) if self.reader.is_none() => self.reader_painter = Some(painter),
+                    Ok(_) => {}
+                    Err(err) => eprintln!("Warning: Couldn't prewarm the reading panel: {err}"),
+                }
+            }
             AppEvent::Control(request, reply) => {
                 let result = self.on_control(event_loop, request);
                 // Run the same refresh as every event before answering, so the

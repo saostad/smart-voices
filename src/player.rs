@@ -239,6 +239,11 @@ pub trait Output: Send {
     fn close_if_idle(&mut self);
     /// Wire the channel receiving [`SinkEvent`]s (called once by spawn).
     fn set_event_sender(&mut self, sender: mpsc::Sender<SinkEvent>);
+    /// Open the output early when a non-zero wake-up profile is configured.
+    /// The returned silence rate is the output rate, not the voice's rate.
+    fn start_wake_up(&mut self) -> Option<(OutputWakeUp, u32)> {
+        None
+    }
     /// Called before each `enqueue`: `Some` when that enqueue will (re)open
     /// the output, naming the device and the silence it needs to wake up
     /// (see [`AudioSink::wake_up`]).
@@ -248,6 +253,10 @@ pub trait Output: Send {
 }
 
 impl Output for AudioSink {
+    fn start_wake_up(&mut self) -> Option<(OutputWakeUp, u32)> {
+        AudioSink::start_wake_up(self)
+    }
+
     fn wake_up(&mut self) -> Option<OutputWakeUp> {
         AudioSink::wake_up(self)
     }
@@ -709,6 +718,22 @@ impl<O: Output> Controller<O> {
         self.emit(PlayerEvent::Playlist(
             self.chunks.iter().map(|chunk| chunk.text.clone()).collect(),
         ));
+        if self.output_paused {
+            self.output.resume();
+            self.output_paused = false;
+        }
+        // A Bluetooth/USB endpoint can need silence before speech is audible.
+        // Queue that silence now so its wait overlaps model load and synthesis
+        // instead of being added after both.
+        if let Some((wake, rate)) = self.output.start_wake_up() {
+            self.emit(PlayerEvent::OutputDevice {
+                device: wake.device,
+                wake_up: wake.lead,
+            });
+            if !self.enqueue_wake_up(wake.lead, rate, 0) {
+                return;
+            }
+        }
         // Load the English engine up front when the text needs it (so `Loading`
         // still comes before `Playing`); the Persian synth loads lazily when
         // its first chunk is reached, so English-only use never touches it.
@@ -730,10 +755,6 @@ impl<O: Output> Controller<O> {
                     return;
                 }
             }
-        }
-        if self.output_paused {
-            self.output.resume();
-            self.output_paused = false;
         }
         self.set_state(PlayerState::Playing);
     }
@@ -1165,6 +1186,14 @@ mod tests {
     }
 
     impl Output for FakeOutput {
+        fn start_wake_up(&mut self) -> Option<(OutputWakeUp, u32)> {
+            let mut state = self.shared.lock().unwrap();
+            if state.wake.as_ref().is_some_and(|wake| !wake.lead.is_zero()) {
+                return state.wake.take().map(|wake| (wake, 48_000));
+            }
+            None
+        }
+
         fn wake_up(&mut self) -> Option<OutputWakeUp> {
             self.shared.lock().unwrap().wake.take()
         }
@@ -1451,7 +1480,17 @@ mod tests {
             lead: Duration::from_millis(500),
         });
         player.play("One. Two.");
+        // The output silence starts while the controller is still loading and
+        // synthesizing, not after those steps.
+        wait_for_enqueued(&shared, 1);
         drain_playlist(&events);
+        assert_eq!(
+            next_event(&events),
+            PlayerEvent::OutputDevice {
+                device,
+                wake_up: Duration::from_millis(500),
+            }
+        );
         assert_eq!(
             next_event(&events),
             PlayerEvent::State(PlayerState::Loading)
@@ -1460,16 +1499,10 @@ mod tests {
             next_event(&events),
             PlayerEvent::State(PlayerState::Playing)
         );
-        assert_eq!(
-            next_event(&events),
-            PlayerEvent::OutputDevice {
-                device,
-                wake_up: Duration::from_millis(500),
-            }
-        );
         wait_for_enqueued(&shared, 2);
-        // Half a second of silence at the synth rate goes first.
-        assert_eq!(shared.lock().unwrap().enqueued[0].1, 12_000);
+        // Half a second of silence uses the output rate; synthesis uses 24 kHz.
+        assert_eq!(shared.lock().unwrap().enqueued[0].1, 24_000);
+        assert_eq!(shared.lock().unwrap().enqueued[0].2, 48_000);
         // The first chunk is not "now reading" while the silence plays.
         expect_no_event(&events);
         let ids = FakeOutput::enqueued_ids(&shared);

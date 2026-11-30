@@ -30,6 +30,57 @@ const MIN_H: f32 = 220.0;
 /// Wheel scrolling: 3 lines of 21 logical px each, times the scale.
 const WHEEL_LINES: f32 = 3.0;
 const LINE_H: f32 = 21.0;
+const PANEL_MARGIN: f32 = 16.0;
+
+fn bottom_right_position(
+    work_left: i32,
+    work_top: i32,
+    work_right: i32,
+    work_bottom: i32,
+    outer_w: u32,
+    outer_h: u32,
+    margin: u32,
+) -> PhysicalPosition<i32> {
+    PhysicalPosition::new(
+        work_right
+            .saturating_sub(outer_w.min(i32::MAX as u32) as i32)
+            .saturating_sub(margin.min(i32::MAX as u32) as i32)
+            .max(work_left),
+        work_bottom
+            .saturating_sub(outer_h.min(i32::MAX as u32) as i32)
+            .saturating_sub(margin.min(i32::MAX as u32) as i32)
+            .max(work_top),
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn position_near_windows_tray(window: &Window) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW};
+
+    let mut work_area = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `work_area` is valid writable storage for SPI_GETWORKAREA.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work_area).cast(), 0) };
+    if ok == 0 {
+        return;
+    }
+    let outer = window.outer_size();
+    let margin = (PANEL_MARGIN * window.scale_factor() as f32).round() as u32;
+    window.set_outer_position(bottom_right_position(
+        work_area.left,
+        work_area.top,
+        work_area.right,
+        work_area.bottom,
+        outer.width,
+        outer.height,
+        margin,
+    ));
+}
 
 /// What the app should do after a panel event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +208,7 @@ impl ReaderWindow {
         model: &ReaderModel,
         now: Instant,
         position: Option<PhysicalPosition<i32>>,
+        painter: Option<Painter>,
     ) -> Result<Self, String> {
         let mut attrs = Window::default_attributes()
             .with_title("Smart Voices — Reading")
@@ -164,7 +216,8 @@ impl ReaderWindow {
             .with_min_inner_size(LogicalSize::new(MIN_W, MIN_H))
             .with_resizable(true)
             .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_active(false);
+            .with_active(false)
+            .with_visible(false);
         #[cfg(target_os = "windows")]
         {
             use winit::platform::windows::WindowAttributesExtWindows;
@@ -183,26 +236,33 @@ impl ReaderWindow {
                 .create_window(attrs)
                 .map_err(|err| format!("Couldn't open the reading panel: {err}"))?,
         );
+        #[cfg(target_os = "windows")]
+        if position.is_none() {
+            position_near_windows_tray(&window);
+        }
         #[cfg(target_os = "macos")]
         set_device_rgb_color_space(&window);
         let context = Context::new(Rc::clone(&window))
             .map_err(|err| format!("Couldn't open the reading panel: {err}"))?;
         let surface = Surface::new(&context, Rc::clone(&window))
             .map_err(|err| format!("Couldn't open the reading panel: {err}"))?;
-        let mut painter =
-            Painter::new().map_err(|err| format!("Couldn't open the reading panel: {err}"))?;
+        let mut painter = match painter {
+            Some(painter) => painter,
+            None => {
+                Painter::new().map_err(|err| format!("Couldn't open the reading panel: {err}"))?
+            }
+        };
         let size = window.inner_size();
         painter.resize(size.width, size.height, window.scale_factor() as f32);
         painter.set_playlist(model.chunks());
         painter.set_highlight(model.current(), model.current_word(now));
         painter.scroll_to_current();
-        let theme = match window.theme().or_else(system_theme) {
+        let theme = match system_theme().or_else(|| window.theme()) {
             Some(WinitTheme::Dark) => Theme::dark(),
             _ => Theme::light(),
         };
         let position = window.outer_position().ok();
-        window.request_redraw();
-        Ok(Self {
+        let mut reader = Self {
             window,
             context,
             surface,
@@ -219,7 +279,12 @@ impl ReaderWindow {
             previous_app: None,
             #[cfg(target_os = "windows")]
             previous_window: None,
-        })
+        };
+        if let PanelAction::DrawFailed(message) = reader.redraw(model) {
+            return Err(message);
+        }
+        reader.window.set_visible(true);
+        Ok(reader)
     }
 
     #[must_use]
@@ -332,6 +397,13 @@ impl ReaderWindow {
     #[must_use]
     pub fn position(&self) -> Option<PhysicalPosition<i32>> {
         self.position
+    }
+
+    pub fn into_parts(self) -> (Option<PhysicalPosition<i32>>, Painter) {
+        (
+            self.window.outer_position().ok().or(self.position),
+            self.painter,
+        )
     }
 
     /// Remember the frontmost app so a panel click can hand focus back.
@@ -450,7 +522,58 @@ fn system_theme() -> Option<WinitTheme> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+fn system_theme() -> Option<WinitTheme> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_QUERY_VALUE, REG_DWORD, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
+
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+    let mut key = std::ptr::null_mut();
+    // SAFETY: both input strings are NUL-terminated and `key` is writable.
+    let result = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &raw mut key,
+        )
+    };
+    if result != ERROR_SUCCESS {
+        return None;
+    }
+    let mut value_type = 0;
+    let mut light = 1u32;
+    let mut bytes = size_of::<u32>() as u32;
+    // SAFETY: `light` is four bytes of writable storage and its key is live.
+    let result = unsafe {
+        RegQueryValueExW(
+            key,
+            value.as_ptr(),
+            std::ptr::null(),
+            &raw mut value_type,
+            (&raw mut light).cast(),
+            &raw mut bytes,
+        )
+    };
+    // SAFETY: `key` was returned by RegOpenKeyExW above.
+    unsafe { RegCloseKey(key) };
+    if result != ERROR_SUCCESS || value_type != REG_DWORD || bytes != size_of::<u32>() as u32 {
+        return None;
+    }
+    Some(if light == 0 {
+        WinitTheme::Dark
+    } else {
+        WinitTheme::Light
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn system_theme() -> Option<WinitTheme> {
     None
 }
@@ -483,6 +606,18 @@ mod tests {
                 2.0
             ),
             -40.0
+        );
+    }
+
+    #[test]
+    fn default_position_uses_bottom_right_of_work_area() {
+        assert_eq!(
+            bottom_right_position(100, 50, 1920, 1080, 800, 600, 16),
+            PhysicalPosition::new(1104, 464)
+        );
+        assert_eq!(
+            bottom_right_position(0, 0, 500, 300, 800, 600, 16),
+            PhysicalPosition::new(0, 0)
         );
     }
 
