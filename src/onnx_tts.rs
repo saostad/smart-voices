@@ -13,6 +13,8 @@ fn session(path: &Path) -> Result<Session, String> {
         .map_err(err)?
         .with_intra_threads(crate::pocket::runtime::thread_count())
         .map_err(err)?
+        .with_flush_to_zero()
+        .map_err(err)?
         .commit_from_file(path)
         .map_err(err)
 }
@@ -179,7 +181,7 @@ fn kokoro_pieces(
 struct EnglishG2p {
     root: PathBuf,
     data: PathBuf,
-    lexicon: Option<(bool, crate::misaki::G2P)>,
+    lexicon: Option<(bool, std::sync::Arc<crate::misaki::G2P>)>,
 }
 impl EnglishG2p {
     fn new(models_root: &Path, data: PathBuf) -> Self {
@@ -191,10 +193,7 @@ impl EnglishG2p {
     }
     fn phonemize(&mut self, text: &str, british: bool) -> Result<String, String> {
         if self.lexicon.as_ref().map(|p| p.0) != Some(british) {
-            self.lexicon = Some((
-                british,
-                crate::misaki::G2P::load(&self.root, &self.data, british)?,
-            ));
+            self.lexicon = Some((british, cached_g2p(&self.root, &self.data, british)?));
         }
         let (ps, used_espeak) = self
             .lexicon
@@ -215,8 +214,30 @@ impl EnglishG2p {
                 );
             }
         }
+
         Ok(ps)
     }
+}
+fn cached_g2p(
+    root: &Path,
+    data: &Path,
+    british: bool,
+) -> Result<std::sync::Arc<crate::misaki::G2P>, String> {
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    type CacheKey = (PathBuf, PathBuf, bool);
+    static CACHE: OnceLock<Mutex<HashMap<CacheKey, Arc<crate::misaki::G2P>>>> = OnceLock::new();
+    let key = (root.to_path_buf(), data.to_path_buf(), british);
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "pronunciation cache lock failed")?;
+    if let Some(g2p) = cache.get(&key) {
+        return Ok(Arc::clone(g2p));
+    }
+    let g2p = Arc::new(crate::misaki::G2P::load(root, data, british)?);
+    cache.insert(key, Arc::clone(&g2p));
+    Ok(g2p)
 }
 /// Paradee has no per-sentence style row, so keep consecutive sentences in
 /// one model call while the combined phoneme sequence fits. This preserves
@@ -317,7 +338,11 @@ impl Kokoro {
                 .ok_or("voice model returned no outputs")?
                 .1;
             let (_, data) = value.try_extract_tensor::<f32>().map_err(err)?;
-            audio.extend(scale_silence(data, self.sample_rate, scale, min, amplitude));
+            if scale == 1. {
+                audio.extend_from_slice(data);
+            } else {
+                audio.extend(scale_silence(data, self.sample_rate, scale, min, amplitude));
+            }
         }
         if audio.is_empty() {
             return Err("voice produced no audio".into());
@@ -426,7 +451,8 @@ impl Paradee {
         let (scale, min, amplitude) = pause_values();
         let mut audio = Vec::new();
         for ids in paradee_pieces(&ps, &self.vocab, PARADEE_MAX_TOKENS)? {
-            let mut padded = vec![0];
+            let mut padded = Vec::with_capacity(ids.len() + 2);
+            padded.push(0);
             padded.extend_from_slice(&ids);
             padded.push(0);
             let result = self
@@ -441,7 +467,11 @@ impl Paradee {
                 .ok_or("voice model returned no outputs")?
                 .1;
             let (_, data) = value.try_extract_tensor::<f32>().map_err(err)?;
-            audio.extend(scale_silence(data, self.sample_rate, scale, min, amplitude));
+            if scale == 1. {
+                audio.extend_from_slice(data);
+            } else {
+                audio.extend(scale_silence(data, self.sample_rate, scale, min, amplitude));
+            }
         }
         if audio.is_empty() {
             return Err("voice produced no audio".into());

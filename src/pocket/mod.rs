@@ -259,6 +259,8 @@ impl PocketEngine {
             .map_err(|err| EngineError::PocketLoadFailed(dir.clone(), err.to_string()))?
             .with_intra_threads(thread_count())
             .map_err(|err| EngineError::PocketLoadFailed(dir.clone(), err.to_string()))?
+            .with_flush_to_zero()
+            .map_err(|err| EngineError::PocketLoadFailed(dir.clone(), err.to_string()))?
             .commit_from_file(&file)
             .map_err(|err| EngineError::PocketLoadFailed(dir.clone(), err.to_string()))?;
 

@@ -728,6 +728,8 @@ impl TinyAvaEngine {
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?
             .with_intra_threads(thread_count().min(4))
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?
+            .with_flush_to_zero()
+            .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?
             .commit_from_file(&file)
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir, err.to_string()))?;
         let g2p = G2p::load()?;

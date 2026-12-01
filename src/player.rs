@@ -233,6 +233,16 @@ impl Synth for PiperEngine {
 /// Audio output interface (the real [`AudioSink`] or a test fake).
 pub trait Output: Send {
     fn enqueue(&mut self, id: u64, samples: &[f32], sample_rate: u32) -> Result<(), String>;
+    /// Queue an owned buffer, avoiding a copy for output implementations that
+    /// can retain the allocation.
+    fn enqueue_owned(
+        &mut self,
+        id: u64,
+        samples: Vec<f32>,
+        sample_rate: u32,
+    ) -> Result<(), String> {
+        self.enqueue(id, &samples, sample_rate)
+    }
     fn pause(&mut self);
     fn resume(&mut self);
     fn clear(&mut self);
@@ -263,6 +273,15 @@ impl Output for AudioSink {
 
     fn enqueue(&mut self, id: u64, samples: &[f32], sample_rate: u32) -> Result<(), String> {
         AudioSink::enqueue(self, id, samples, sample_rate).map_err(|err| err.to_string())
+    }
+
+    fn enqueue_owned(
+        &mut self,
+        id: u64,
+        samples: Vec<f32>,
+        sample_rate: u32,
+    ) -> Result<(), String> {
+        AudioSink::enqueue_owned(self, id, samples, sample_rate).map_err(|err| err.to_string())
     }
 
     fn pause(&mut self) {
@@ -992,7 +1011,7 @@ impl<O: Output> Controller<O> {
         }
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        match self.output.enqueue(id, &samples, rate) {
+        match self.output.enqueue_owned(id, samples, rate) {
             Ok(()) => {
                 let was_empty = self.inflight.is_empty();
                 self.inflight.push_back(Inflight {
@@ -1046,7 +1065,7 @@ impl<O: Output> Controller<O> {
         let frames = (lead.as_secs_f64() * f64::from(rate)).round() as usize;
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        match self.output.enqueue(id, &vec![0.0; frames], rate) {
+        match self.output.enqueue_owned(id, vec![0.0; frames], rate) {
             Ok(()) => {
                 self.inflight.push_back(Inflight {
                     id,

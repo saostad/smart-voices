@@ -220,6 +220,8 @@ fn open_session(bytes: &[u8]) -> Result<Session, EngineError> {
         .map_err(|err| EngineError::G2pLoadFailed(err.to_string()))?
         .with_inter_threads(1)
         .map_err(|err| EngineError::G2pLoadFailed(err.to_string()))?
+        .with_flush_to_zero()
+        .map_err(|err| EngineError::G2pLoadFailed(err.to_string()))?
         .commit_from_memory(bytes)
         .map_err(|err| EngineError::G2pLoadFailed(err.to_string()))
 }

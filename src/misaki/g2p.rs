@@ -4,6 +4,13 @@ use super::{
     tagger::PerceptronTagger,
 };
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+static TOKEN_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"\p{L}+(?:['’]\p{L}+)*|[^\s]")
+        .expect("valid English pronunciation token regex")
+});
+
 pub struct G2P {
     lexicon: Lexicon,
     tagger: PerceptronTagger,
@@ -42,7 +49,6 @@ impl G2P {
         text: &str,
         mut pronounce: impl FnMut(&str) -> Result<String, String>,
     ) -> Result<String, String> {
-        let re = regex::Regex::new(r"\p{L}+(?:['’]\p{L}+)*|[^\s]").map_err(|e| e.to_string())?;
         let mut tokens: Vec<(&str, usize, usize)> = Vec::new();
         let mut offset = 0;
         for word in text.split_whitespace() {
@@ -57,7 +63,7 @@ impl G2P {
                 tokens.push((word, start, offset));
             } else if word.chars().any(|c| c.is_ascii_digit()) {
                 tokens.push((core, start, start + core.len()));
-                for m in re.find_iter(&word[core.len()..]) {
+                for m in TOKEN_RE.find_iter(&word[core.len()..]) {
                     tokens.push((
                         m.as_str(),
                         start + core.len() + m.start(),
@@ -65,7 +71,7 @@ impl G2P {
                     ));
                 }
             } else {
-                for m in re.find_iter(word) {
+                for m in TOKEN_RE.find_iter(word) {
                     tokens.push((m.as_str(), start + m.start(), start + m.end()));
                 }
             }

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, StreamConfig};
+use cpal::{BufferSize, SampleFormat, StreamConfig};
 
 /// Errors from opening the audio device or playing samples.
 #[derive(Debug)]
@@ -42,18 +42,17 @@ impl fmt::Display for AudioError {
 
 impl Error for AudioError {}
 
-/// Resample mono `samples` from `from` Hz to `to` Hz (copies when equal).
-fn resample_to_rate(samples: &[f32], from: u32, to: u32) -> Result<Vec<f32>, AudioError> {
-    if from == to {
-        return Ok(samples.to_vec());
-    }
+fn resample_owned(samples: Vec<f32>, from: u32, to: u32) -> Result<Vec<f32>, AudioError> {
     if from == 0 || to == 0 {
         eprintln!("error: invalid playback sample rate {from} -> {to}");
         return Err(AudioError::Resample { from, to });
     }
+    if from == to {
+        return Ok(samples);
+    }
     let settings = current_settings("default_resampler_settings");
     Ok(resample_with(
-        samples,
+        &samples,
         from,
         to,
         settings.resample_cutoff_ratio,
@@ -66,6 +65,9 @@ fn resample_to_rate(samples: &[f32], from: u32, to: u32) -> Result<Vec<f32>, Aud
 /// `Settings::load` already returns (the app warned at startup); it must
 /// not stop playback. `taken` names the fallback in the warning.
 fn current_settings(taken: &str) -> crate::settings::Settings {
+    if let Some(settings) = crate::settings::invocation_settings() {
+        return settings;
+    }
     let (settings, error) = match crate::settings::settings_path() {
         Some(path) => crate::settings::Settings::load(&path),
         None => {
@@ -176,7 +178,7 @@ fn parse_pactl_sink_description(list: &str, id: &str) -> Option<String> {
     None
 }
 
-/// Windowed-sinc resample with explicit settings (see [`resample_to_rate`]
+/// Windowed-sinc resample with explicit settings (see [`resample_owned`]
 /// for where the values come from). The defaults (six zero crossings, 0.99
 /// cutoff) match the old Kaldi linear resampler. The cutoff follows the
 /// lower Nyquist rate.
@@ -190,6 +192,81 @@ pub fn resample_with(
     if from == to {
         return samples.to_vec();
     }
+    if from == 0 || to == 0 || samples.is_empty() {
+        return Vec::new();
+    }
+    let divisor = gcd(from, to);
+    let phase_count = to / divisor;
+    let cutoff = f64::from(cutoff_ratio) * f64::from(from.min(to)) / 2.;
+    let radius = f64::from(filter_zeros) * f64::from(from) / (2. * cutoff);
+    if phase_count <= MAX_RESAMPLE_PHASES && radius.is_finite() && radius <= 512. {
+        return resample_polyphase(samples, from, to, cutoff_ratio, filter_zeros, phase_count);
+    }
+    resample_direct(samples, from, to, cutoff_ratio, filter_zeros)
+}
+
+/// Above this phase count, precomputing the table costs more than the direct
+/// calculation for normal voice chunks.
+const MAX_RESAMPLE_PHASES: u32 = 2_048;
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+fn resample_polyphase(
+    samples: &[f32],
+    from: u32,
+    to: u32,
+    cutoff_ratio: f32,
+    filter_zeros: u32,
+    phase_count: u32,
+) -> Vec<f32> {
+    let cutoff = f64::from(cutoff_ratio) * f64::from(from.min(to)) / 2.;
+    let radius = f64::from(filter_zeros) * f64::from(from) / (2. * cutoff);
+    let phases: Vec<(isize, Vec<f64>)> = (0..phase_count)
+        .map(|phase| {
+            let fraction = f64::from(phase) / f64::from(phase_count);
+            let first = (fraction - radius).ceil() as isize;
+            let last = (fraction + radius).floor() as isize;
+            let coefficients = (first..=last)
+                .map(|offset| {
+                    let distance = fraction - offset as f64;
+                    resample_coefficient(distance, radius, cutoff, from)
+                })
+                .collect();
+            (first, coefficients)
+        })
+        .collect();
+    let step = from / gcd(from, to);
+    let len = (samples.len() as u64 * u64::from(to)).div_ceil(u64::from(from)) as usize;
+    let mut out = Vec::with_capacity(len);
+    for i in 0..len {
+        let scaled = u64::from(step) * i as u64;
+        let center = (scaled / u64::from(phase_count)) as isize;
+        let phase = (scaled % u64::from(phase_count)) as usize;
+        let (first, coefficients) = &phases[phase];
+        let mut sum = 0.;
+        for (tap, coefficient) in coefficients.iter().enumerate() {
+            let sample = center + *first + tap as isize;
+            if (0..samples.len() as isize).contains(&sample) {
+                sum += f64::from(samples[sample as usize]) * coefficient;
+            }
+        }
+        out.push(sum as f32);
+    }
+    out
+}
+
+fn resample_direct(
+    samples: &[f32],
+    from: u32,
+    to: u32,
+    cutoff_ratio: f32,
+    filter_zeros: u32,
+) -> Vec<f32> {
     let cutoff = f64::from(cutoff_ratio) * f64::from(from.min(to)) / 2.;
     let radius = f64::from(filter_zeros) * f64::from(from) / (2. * cutoff);
     let len = (samples.len() as u64 * u64::from(to)).div_ceil(u64::from(from)) as usize;
@@ -200,19 +277,23 @@ pub fn resample_with(
         let end = ((t + radius).floor() as usize + 1).min(samples.len());
         let mut sum = 0.;
         for (j, sample) in samples.iter().enumerate().take(end).skip(start) {
-            let delta = (t - j as f64) / f64::from(from);
-            let x = 2. * std::f64::consts::PI * cutoff * delta;
-            let sinc = if x.abs() < f64::EPSILON {
-                1.
-            } else {
-                x.sin() / x
-            };
-            let window = 0.5 * (1. + (std::f64::consts::PI * (t - j as f64) / radius).cos());
-            sum += f64::from(*sample) * 2. * cutoff / f64::from(from) * sinc * window;
+            sum += f64::from(*sample) * resample_coefficient(t - j as f64, radius, cutoff, from);
         }
         out.push(sum as f32);
     }
     out
+}
+
+fn resample_coefficient(distance: f64, radius: f64, cutoff: f64, from: u32) -> f64 {
+    let delta = distance / f64::from(from);
+    let x = 2. * std::f64::consts::PI * cutoff * delta;
+    let sinc = if x.abs() < f64::EPSILON {
+        1.
+    } else {
+        x.sin() / x
+    };
+    let window = 0.5 * (1. + (std::f64::consts::PI * distance / radius).cos());
+    2. * cutoff / f64::from(from) * sinc * window
 }
 
 /// Events from the audio sink to the playback controller.
@@ -282,8 +363,8 @@ impl SinkState {
 }
 
 /// Persistent audio sink: at most one cpal output stream, opened lazily on the
-/// first `enqueue` at the device's default config and shared by all queued
-/// items for gapless playback.
+/// first `enqueue` at the voice's sample rate when the device supports it and
+/// shared by all queued items for gapless playback.
 pub struct AudioSink {
     device: cpal::Device,
     channels: u16,
@@ -377,8 +458,17 @@ impl AudioSink {
         samples: &[f32],
         sample_rate: u32,
     ) -> Result<(), AudioError> {
-        let mono = resample_to_rate(samples, sample_rate, self.sample_rate)?;
-        self.ensure_stream()?;
+        self.enqueue_owned(id, samples.to_vec(), sample_rate)
+    }
+
+    pub(crate) fn enqueue_owned(
+        &mut self,
+        id: u64,
+        samples: Vec<f32>,
+        sample_rate: u32,
+    ) -> Result<(), AudioError> {
+        self.ensure_stream(sample_rate)?;
+        let mono = resample_owned(samples, sample_rate, self.sample_rate)?;
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         state.drain_spent();
         state.queue.push_back(QueuedItem {
@@ -442,7 +532,7 @@ impl AudioSink {
     /// Open the stream unless already open, following the current default
     /// device (it may have changed after a stream error). Items queued before
     /// a device change keep their samples and play at the new stream's rate.
-    fn ensure_stream(&mut self) -> Result<(), AudioError> {
+    fn ensure_stream(&mut self, preferred_rate: u32) -> Result<(), AudioError> {
         if self.stream.is_some() && !self.dead.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -453,8 +543,26 @@ impl AudioSink {
             .default_output_config()
             .map_err(|err| AudioError::Config(err.to_string()))?;
         self.device = device;
-        self.channels = supported.channels();
-        self.sample_rate = supported.sample_rate();
+        let channels = supported.channels();
+        let sample_rate = if preferred_rate > 0
+            && self
+                .device
+                .supported_output_configs()
+                .ok()
+                .into_iter()
+                .flatten()
+                .any(|range| {
+                    range.channels() == channels
+                        && range.sample_format() == SampleFormat::F32
+                        && range.min_sample_rate() <= preferred_rate
+                        && preferred_rate <= range.max_sample_rate()
+                }) {
+            preferred_rate
+        } else {
+            supported.sample_rate()
+        };
+        self.channels = channels;
+        self.sample_rate = sample_rate;
         self.dead.store(false, Ordering::SeqCst);
 
         let config = StreamConfig {
@@ -568,6 +676,23 @@ mod tests {
         let mid = out[out.len() / 2];
         assert!((mid - 1.0).abs() < 0.02, "mid DC sample {mid}");
         assert_eq!(resample_with(&dc, 24_000, 24_000, 0.99, 6), dc);
+    }
+
+    #[test]
+    fn polyphase_resampler_matches_direct_windowed_sinc() {
+        let samples: Vec<f32> = (0..256).map(|i| ((i as f32) * 0.137).sin() * 0.8).collect();
+        for (from, to) in [(24_000, 48_000), (44_100, 48_000), (48_000, 24_000)] {
+            let phase_count = to / gcd(from, to);
+            let fast = resample_polyphase(&samples, from, to, 0.99, 6, phase_count);
+            let reference = resample_direct(&samples, from, to, 0.99, 6);
+            assert_eq!(fast.len(), reference.len());
+            let max_delta = fast
+                .iter()
+                .zip(&reference)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max);
+            assert!(max_delta < 1e-6, "{from}->{to}: max delta {max_delta}");
+        }
     }
 
     #[test]

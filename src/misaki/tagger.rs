@@ -1,6 +1,6 @@
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
-use std::{collections::HashMap, fmt, path::Path};
+use std::{fmt, path::Path};
 struct Pairs<T>(Vec<(String, T)>);
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Pairs<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -91,7 +91,7 @@ impl Weights {
         decoder.end().map_err(|e| e.to_string())?;
         Ok(weights)
     }
-    fn predict(&self, features: HashMap<String, usize>) -> &str {
+    fn predict(&self, features: Vec<(String, usize)>) -> &str {
         let mut scores = vec![0.; self.classes.len()];
         for (key, value) in features {
             if let Ok(i) = self
@@ -193,9 +193,9 @@ impl PerceptronTagger {
         context: &[&str],
         prev: &str,
         prev2: &str,
-    ) -> HashMap<String, usize> {
-        let mut features = HashMap::new();
-        features.insert("bias".to_string(), 1);
+    ) -> Vec<(String, usize)> {
+        let mut features = Vec::with_capacity(14);
+        features.push(("bias".to_string(), 1));
 
         let suffix: String = word
             .chars()
@@ -205,20 +205,20 @@ impl PerceptronTagger {
             .chars()
             .rev()
             .collect();
-        features.insert(format!("i suffix {}", suffix), 1);
+        features.push((format!("i suffix {}", suffix), 1));
 
         let pref1: String = word.chars().take(1).collect();
-        features.insert(format!("i pref1 {}", pref1), 1);
+        features.push((format!("i pref1 {}", pref1), 1));
 
-        features.insert(format!("i-1 tag {}", prev), 1);
-        features.insert(format!("i-2 tag {}", prev2), 1);
-        features.insert(format!("i tag+i-2 tag {} {}", prev, prev2), 1);
-        features.insert(format!("i word {}", context[i]), 1);
-        features.insert(format!("i-1 tag+i word {} {}", prev, context[i]), 1);
-        features.insert(format!("i-1 word {}", context[i - 1]), 1);
-        features.insert(format!("i-2 word {}", context[i - 2]), 1);
-        features.insert(format!("i+1 word {}", context[i + 1]), 1);
-        features.insert(format!("i+2 word {}", context[i + 2]), 1);
+        features.push((format!("i-1 tag {}", prev), 1));
+        features.push((format!("i-2 tag {}", prev2), 1));
+        features.push((format!("i tag+i-2 tag {} {}", prev, prev2), 1));
+        features.push((format!("i word {}", context[i]), 1));
+        features.push((format!("i-1 tag+i word {} {}", prev, context[i]), 1));
+        features.push((format!("i-1 word {}", context[i - 1]), 1));
+        features.push((format!("i-2 word {}", context[i - 2]), 1));
+        features.push((format!("i+1 word {}", context[i + 1]), 1));
+        features.push((format!("i+2 word {}", context[i + 2]), 1));
 
         let i_plus_1_suffix: String = context[i + 1]
             .chars()
@@ -228,7 +228,7 @@ impl PerceptronTagger {
             .chars()
             .rev()
             .collect();
-        features.insert(format!("i+1 suffix {}", i_plus_1_suffix), 1);
+        features.push((format!("i+1 suffix {}", i_plus_1_suffix), 1));
 
         let i_minus_1_suffix: String = context[i - 1]
             .chars()
@@ -238,7 +238,7 @@ impl PerceptronTagger {
             .chars()
             .rev()
             .collect();
-        features.insert(format!("i-1 suffix {}", i_minus_1_suffix), 1);
+        features.push((format!("i-1 suffix {}", i_minus_1_suffix), 1));
 
         features
     }
