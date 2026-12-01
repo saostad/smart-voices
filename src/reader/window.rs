@@ -30,7 +30,7 @@ const MIN_H: f32 = 220.0;
 /// Wheel scrolling: 3 lines of 21 logical px each, times the scale.
 const WHEEL_LINES: f32 = 3.0;
 const LINE_H: f32 = 21.0;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 const PANEL_MARGIN: f32 = 16.0;
 
 #[cfg(any(target_os = "windows", test))]
