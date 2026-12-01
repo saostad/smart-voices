@@ -66,7 +66,7 @@ enum AppEvent {
     DownloadStarted(ModelId),
     DownloadProgress(ModelId, u64, Option<u64>),
     DownloadDone(Result<(), String>),
-    ReaderPainter(Result<Painter, String>),
+    ReaderPainter(Box<Result<Painter, String>>),
     /// A request from the HTTP API or CLI; the reply goes back on the channel.
     Control(ControlRequest, mpsc::Sender<Result<Value, ControlError>>),
 }
@@ -1589,7 +1589,7 @@ impl App {
         self.reader_painter_pending = true;
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            let _ = proxy.send_event(AppEvent::ReaderPainter(Painter::new()));
+            let _ = proxy.send_event(AppEvent::ReaderPainter(Box::new(Painter::new())));
         });
     }
 
@@ -2531,7 +2531,7 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::DownloadDone(result) => self.on_download_done(result),
             AppEvent::ReaderPainter(result) => {
                 self.reader_painter_pending = false;
-                match result {
+                match *result {
                     Ok(painter) if self.reader.is_none() => self.reader_painter = Some(painter),
                     Ok(_) => {}
                     Err(err) => eprintln!("Warning: Couldn't prewarm the reading panel: {err}"),

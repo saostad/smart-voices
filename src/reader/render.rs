@@ -1490,7 +1490,7 @@ mod tests {
             .collect();
         painter.set_playlist(&chunks);
         assert!(painter.rows[0].shaped);
-        assert!(painter.rows[INITIAL_SHAPED_ROWS].shaped == false);
+        assert!(!painter.rows[INITIAL_SHAPED_ROWS].shaped);
 
         painter.scroll_by(painter.row_tops[12] as f32);
         painter.paint(&test_frame(&Theme::light()), &mut vec![0; 440 * 160]);
