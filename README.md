@@ -22,8 +22,8 @@ Every push to `main` publishes a new release with:
   Smart Voices to the Start menu and to Apps & features for uninstalling. It
   isn't code-signed, so SmartScreen may warn: click More info → Run anyway.
 - macOS (Apple Silicon): `smart-voices-macos-arm64.dmg` — open it and drag
-  Smart Voices into Applications. The app is ad-hoc signed, so the first time
-  right-click it and choose Open.
+  Smart Voices into Applications. The app is signed but not notarized by
+  Apple, so the first time right-click it and choose Open.
 - Linux (Debian/Ubuntu): `smart-voices-linux-amd64.deb` — install with
   `sudo apt install ./smart-voices-linux-amd64.deb`.
 - Linux (other distros): `smart-voices-linux-x86_64.tar.gz` — a plain binary
@@ -188,7 +188,14 @@ espeak-ng 1.52 is compiled from source and linked statically through
 `espeak-rs-sys`; on Windows it uses the static CRT. On
 Linux, install the audio headers first:
 `sudo apt-get install libasound2-dev pkg-config cmake libclang-dev`. On macOS,
-`scripts/bundle-macos.sh` wraps the binary in `Smart Voices.app`.
+`scripts/bundle-macos.sh` wraps the binary in `Smart Voices.app` and signs it
+with the "Smart Voices Code Signing" certificate from your keychain (override
+the name with `SMART_VOICES_SIGN_IDENTITY`). Every build signed with the same
+certificate keeps its macOS permissions and menu bar setting; without it the
+script warns and falls back to an ad-hoc signature, and
+`SMART_VOICES_REQUIRE_SIGNING=1` makes that an error. CI imports the same
+certificate from the `MACOS_SIGNING_P12` and `MACOS_SIGNING_P12_PASSWORD`
+repository secrets.
 
 ## Command line
 
