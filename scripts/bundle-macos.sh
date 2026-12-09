@@ -37,6 +37,13 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <string>AppIcon</string>
   <key>LSUIElement</key>
   <true/>
+  <!-- Freed voice memory goes back to the system (src/memory.rs). Set here so
+       Finder/Dock launches never re-execute, which hides the menu bar icon. -->
+  <key>LSEnvironment</key>
+  <dict>
+    <key>MallocLargeCache</key>
+    <string>0</string>
+  </dict>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

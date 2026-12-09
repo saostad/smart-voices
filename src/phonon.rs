@@ -340,6 +340,17 @@ pub struct PhononEngine {
     registered: HashSet<&'static str>,
 }
 
+impl Drop for PhononEngine {
+    /// The math library caches a packed copy of each weight matrix on every
+    /// worker thread and never evicts it, so each unload/reload cycle would
+    /// otherwise add ~30 MB that stays for the life of the process. Clear it
+    /// on every pool thread (the caller included). A cache in use by another
+    /// engine just repacks on its next call.
+    fn drop(&mut self) {
+        xn::threadpool::dispatch(|_, _| xn_gemm_common::packed_cache::clear());
+    }
+}
+
 impl PhononEngine {
     /// Load the Phonon voice model from `models_root/phonon-31m-en`.
     pub fn load(models_root: &Path) -> Result<Self, EngineError> {

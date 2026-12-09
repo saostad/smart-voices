@@ -634,7 +634,12 @@ impl AudioSink {
                         }
                     }
                 },
-                move |err| {
+                move |err: cpal::Error| {
+                    if !stream_error_is_fatal(err.kind()) {
+                        // The stream keeps playing (at most a short glitch).
+                        eprintln!("warn: audio output glitch, playback continues: {err}");
+                        return;
+                    }
                     dead.store(true, Ordering::SeqCst);
                     if let Some(events) = &error_events {
                         let _ =
@@ -654,9 +659,29 @@ impl AudioSink {
     }
 }
 
+/// Whether a stream error ends playback. An xrun (CPU overload, e.g. while a
+/// voice loads), a refused real-time priority or an automatic reroute to the
+/// new default device leave the stream running, per cpal's docs.
+fn stream_error_is_fatal(kind: cpal::ErrorKind) -> bool {
+    !matches!(
+        kind,
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_stream_breaking_errors_are_fatal() {
+        assert!(!stream_error_is_fatal(cpal::ErrorKind::Xrun));
+        assert!(!stream_error_is_fatal(cpal::ErrorKind::RealtimeDenied));
+        assert!(!stream_error_is_fatal(cpal::ErrorKind::DeviceChanged));
+        assert!(stream_error_is_fatal(cpal::ErrorKind::DeviceNotAvailable));
+        assert!(stream_error_is_fatal(cpal::ErrorKind::StreamInvalidated));
+        assert!(stream_error_is_fatal(cpal::ErrorKind::BackendError));
+    }
 
     fn queued(id: u64) -> QueuedItem {
         QueuedItem {

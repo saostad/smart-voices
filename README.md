@@ -123,7 +123,12 @@ The `Settings` submenu holds everything customizable:
   (0–5000); on Linux the PipeWire / PulseAudio sink name also works as the
   key.
 - `Free Memory When Idle` — free the voice memory after 1–60 minutes, or
-  `Never`.
+  `Never`. The timer counts from when reading stops or is paused; resuming a
+  paused reading after that reloads the voice first. On macOS the app runs
+  with `MallocLargeCache=0` so freed memory goes back to the system: the app
+  bundle sets it for Finder and Dock launches, and other starts (login item,
+  command line) restart once with it. Set `MallocLargeCache` yourself to skip
+  this.
 - `Shortcuts` — shows the current bindings; change them in `settings.toml`
   and restart.
 - `Edit Pronunciations…` / `Open Settings File…` — teach the app words

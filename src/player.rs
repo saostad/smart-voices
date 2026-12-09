@@ -574,6 +574,12 @@ struct Controller<O: Output> {
     output_paused: bool,
     /// When the player entered idle (schedules stream close + engine unload).
     idle_since: Option<Instant>,
+    /// When the player entered `Paused` (schedules the engine unload while
+    /// paused; the stream stays open so resume continues the queued audio).
+    paused_since: Option<Instant>,
+    /// Engines were dropped while paused: synthesis waits for resume instead
+    /// of reloading them for the lookahead.
+    unloaded_while_paused: bool,
     stream_closed: bool,
     /// Latency probe for the current reading (only when `debug_latency`).
     latency_play_start: Option<Instant>,
@@ -617,6 +623,8 @@ impl<O: Output> Controller<O> {
             pending_synth: None,
             output_paused: false,
             idle_since: None,
+            paused_since: None,
+            unloaded_while_paused: false,
             stream_closed: true,
             latency_play_start: None,
             latency_load: Duration::ZERO,
@@ -901,7 +909,8 @@ impl<O: Output> Controller<O> {
     }
 
     fn wants_synth(&self) -> bool {
-        matches!(self.state, PlayerState::Playing | PlayerState::Paused)
+        (self.state == PlayerState::Playing
+            || (self.state == PlayerState::Paused && !self.unloaded_while_paused))
             && self.pending_synth.is_none()
             && self.synth_next < self.chunks.len()
             && self.inflight.len() < MAX_INFLIGHT
@@ -1082,9 +1091,18 @@ impl<O: Output> Controller<O> {
         }
     }
 
+    fn engines_loaded(&self) -> bool {
+        self.english.is_some() || self.persian.is_some()
+    }
+
     /// How long the idle wait may block: none when busy or fully settled,
     /// otherwise until the next stream-close/unload deadline.
     fn idle_timeout(&self) -> Option<Duration> {
+        if self.state == PlayerState::Paused {
+            let since = self.paused_since?;
+            let after = self.unload_after.filter(|_| self.engines_loaded())?;
+            return Some(after.saturating_sub(since.elapsed()));
+        }
         if self.state != PlayerState::Idle {
             return None;
         }
@@ -1102,8 +1120,21 @@ impl<O: Output> Controller<O> {
         timeout
     }
 
-    /// Fire due idle deadlines (stream close, engine unload); emits nothing.
+    /// Fire due idle deadlines (stream close, engine unload, or engine unload
+    /// while paused); emits nothing.
     fn fire_idle_deadlines(&mut self) {
+        if self.state == PlayerState::Paused {
+            if let Some(since) = self.paused_since
+                && let Some(after) = self.unload_after
+                && self.engines_loaded()
+                && since.elapsed() >= after
+            {
+                self.english = None;
+                self.persian = None;
+                self.unloaded_while_paused = true;
+            }
+            return;
+        }
         if self.state != PlayerState::Idle {
             return;
         }
@@ -1126,6 +1157,15 @@ impl<O: Output> Controller<O> {
     /// Emit a state event only on change.
     fn set_state(&mut self, state: PlayerState) {
         if self.state != state {
+            match state {
+                PlayerState::Paused => self.paused_since = Some(Instant::now()),
+                PlayerState::Playing | PlayerState::Idle => {
+                    self.paused_since = None;
+                    self.unloaded_while_paused = false;
+                }
+                // A load while paused returns to `Paused`, restarting its timer.
+                PlayerState::Loading => {}
+            }
             self.state = state;
             self.emit(PlayerEvent::State(state));
         }
@@ -1793,6 +1833,84 @@ mod tests {
         FakeOutput::finish(&shared, ids[1]);
         assert_eq!(next_event(&events), PlayerEvent::Finished);
         assert_eq!(next_event(&events), PlayerEvent::State(PlayerState::Idle));
+        player.shutdown();
+    }
+
+    #[test]
+    fn paused_unload_drops_engine_and_resume_reloads_it() {
+        let (player, events, shared, factory_count, _) =
+            spawn_player(Some(Duration::from_millis(50)), FakeSynth::new());
+        player.play("One. Two. Three. Four.");
+        drain_playlist(&events);
+        assert_eq!(
+            next_event(&events),
+            PlayerEvent::State(PlayerState::Loading)
+        );
+        assert_eq!(
+            next_event(&events),
+            PlayerEvent::State(PlayerState::Playing)
+        );
+        assert_eq!(next_event(&events), chunk(0, 4, "One."));
+        // Head + 2 lookahead are queued; "Four." still needs the engine.
+        wait_for_enqueued(&shared, 3);
+        player.pause();
+        assert_eq!(next_event(&events), PlayerEvent::State(PlayerState::Paused));
+        // The unload fires 50 ms into the pause and emits nothing; a finished
+        // item while paused must not reload the engine for the lookahead.
+        expect_no_event(&events);
+        let ids = FakeOutput::enqueued_ids(&shared);
+        FakeOutput::finish(&shared, ids[0]);
+        assert_eq!(next_event(&events), chunk(1, 4, "Two."));
+        expect_no_event(&events);
+        assert_eq!(shared.lock().unwrap().enqueued.len(), 3);
+        assert_eq!(factory_count.load(Ordering::SeqCst), 1);
+        // Resume reloads it (Loading) and synthesizes the rest.
+        player.resume();
+        assert_eq!(
+            next_event(&events),
+            PlayerEvent::State(PlayerState::Playing)
+        );
+        assert_eq!(
+            next_event(&events),
+            PlayerEvent::State(PlayerState::Loading)
+        );
+        assert_eq!(
+            next_event(&events),
+            PlayerEvent::State(PlayerState::Playing)
+        );
+        wait_for_enqueued(&shared, 4);
+        assert_eq!(factory_count.load(Ordering::SeqCst), 2);
+        player.shutdown();
+    }
+
+    #[test]
+    fn short_pause_keeps_engine_loaded() {
+        let (player, events, shared, factory_count, _) =
+            spawn_player(Some(Duration::from_secs(60)), FakeSynth::new());
+        player.play("One. Two. Three. Four.");
+        drain_playlist(&events);
+        assert_eq!(
+            next_event(&events),
+            PlayerEvent::State(PlayerState::Loading)
+        );
+        assert_eq!(
+            next_event(&events),
+            PlayerEvent::State(PlayerState::Playing)
+        );
+        assert_eq!(next_event(&events), chunk(0, 4, "One."));
+        wait_for_enqueued(&shared, 3);
+        player.pause();
+        assert_eq!(next_event(&events), PlayerEvent::State(PlayerState::Paused));
+        player.resume();
+        assert_eq!(
+            next_event(&events),
+            PlayerEvent::State(PlayerState::Playing)
+        );
+        let ids = FakeOutput::enqueued_ids(&shared);
+        FakeOutput::finish(&shared, ids[0]);
+        assert_eq!(next_event(&events), chunk(1, 4, "Two."));
+        wait_for_enqueued(&shared, 4);
+        assert_eq!(factory_count.load(Ordering::SeqCst), 1);
         player.shutdown();
     }
 

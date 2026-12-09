@@ -20,6 +20,7 @@ use smart_voices::settings::{Settings, settings_path};
 const USAGE: &str = "Usage: smart-voices (starts the tray app)\n       smart-voices speak \"<text>\" [--voice <name>] [--speed <f>] [--model fast|small|phonon|paradee|zonos] [--persian-voice <id>] [--verbose] [--out PATH|-]\n       smart-voices synth [TEXT|-] --out PATH|- [--format wav|pcm|flac|mp3|ogg|opus] [--file PATH] [--SETTING VALUE]\n       smart-voices config list|get|set|reset|path\n       smart-voices voices [--model MODEL]\n       smart-voices download [--model fast|small|phonon|paradee|zonos] [--persian] [--persian-voice <id>]\n       smart-voices clean [<file>]\n       smart-voices watch [--auto-read]\n       smart-voices reader-preview <out.bmp> [--dark] [--width 440] [--height 300] [--scale 2]\nFull help: smart-voices --help";
 
 fn main() {
+    smart_voices::memory::prepare_process();
     std::process::exit(run());
 }
 

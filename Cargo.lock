@@ -3245,6 +3245,8 @@ dependencies = [
  "winit",
  "winresource",
  "x11rb 0.14.0",
+ "xn",
+ "xn-gemm-common",
 ]
 
 [[package]]

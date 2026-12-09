@@ -301,6 +301,12 @@ pub fn run() -> i32 {
             None => message,
         });
     }
+    if let Some(message) = crate::memory::startup_warning() {
+        app.startup_error = Some(match app.startup_error.take() {
+            Some(existing) => format!("{existing}\n{message}"),
+            None => message.to_string(),
+        });
+    }
     // The clipboard watcher runs on its own thread; its events are forwarded
     // into the loop. A failure here (e.g. Wayland without X11) still shows
     // the tray so manual Read Clipboard keeps working.
