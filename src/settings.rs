@@ -68,6 +68,8 @@ impl Default for Shortcuts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerSettings {
+    /// Whether the desktop tray app runs the HTTP server on `listen`.
+    pub enabled: bool,
     pub listen: String,
     /// Empty means authentication is disabled.
     pub token_file: String,
@@ -94,6 +96,7 @@ pub struct ServerSettings {
 impl Default for ServerSettings {
     fn default() -> Self {
         Self {
+            enabled: false,
             listen: "127.0.0.1:7341".into(),
             token_file: String::new(),
             max_concurrency: 1,
@@ -114,6 +117,63 @@ impl Default for ServerSettings {
     }
 }
 impl ServerSettings {
+    /// Whether `listen` accepts connections from other machines (non-loopback).
+    pub fn allows_network_access(&self) -> bool {
+        self.listen
+            .parse::<std::net::SocketAddr>()
+            .is_ok_and(|addr| !addr.ip().is_loopback())
+    }
+
+    /// Return a `listen` address with the same port, bound to all interfaces
+    /// (`0.0.0.0` / `[::]`) when `allow` is true or loopback (`127.0.0.1` /
+    /// `[::1]`) when false. A custom non-loopback address is kept when `allow`
+    /// is true.
+    pub fn with_network_access(&self, allow: bool) -> Result<String, String> {
+        let addr = self
+            .listen
+            .parse::<std::net::SocketAddr>()
+            .map_err(|_| "server.listen must be an IP address and port".to_string())?;
+        if allow {
+            if !addr.ip().is_loopback() {
+                return Ok(self.listen.clone());
+            }
+            let ip = match addr {
+                std::net::SocketAddr::V4(_) => {
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
+                }
+                std::net::SocketAddr::V6(_) => {
+                    std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)
+                }
+            };
+            Ok(std::net::SocketAddr::new(ip, addr.port()).to_string())
+        } else {
+            let ip = match addr {
+                std::net::SocketAddr::V4(_) => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                std::net::SocketAddr::V6(_) => std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            };
+            Ok(std::net::SocketAddr::new(ip, addr.port()).to_string())
+        }
+    }
+
+    /// Whether any setting that affects a running HTTP server listener or
+    /// worker pool differs from `other` (ignoring `enabled` and `tray_*`).
+    pub fn runtime_config_differs(&self, other: &Self) -> bool {
+        self.listen != other.listen
+            || self.token_file != other.token_file
+            || self.max_concurrency != other.max_concurrency
+            || self.max_queue != other.max_queue
+            || self.max_handlers != other.max_handlers
+            || self.linger_drain_bytes != other.linger_drain_bytes
+            || self.linger_secs != other.linger_secs
+            || self.max_lingering_rejections != other.max_lingering_rejections
+            || self.read_timeout_secs != other.read_timeout_secs
+            || self.max_header_bytes != other.max_header_bytes
+            || self.accept_poll_ms != other.accept_poll_ms
+            || self.max_chars != other.max_chars
+            || self.max_body_bytes != other.max_body_bytes
+            || self.idle_unload_secs != other.idle_unload_secs
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.linger_secs == 0
             || self.linger_secs > u32::MAX.into()
@@ -1039,5 +1099,48 @@ mod pause_tests {
         s.pause_min_seconds = 0.2;
         s.pause_amplitude = -0.1;
         assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn server_network_access_toggles_host_preserving_port_and_custom_ips() {
+        let mut s = ServerSettings::default();
+        assert!(!s.enabled);
+        assert!(!s.allows_network_access());
+        assert_eq!(s.with_network_access(true).unwrap(), "0.0.0.0:7341");
+        assert_eq!(s.with_network_access(false).unwrap(), "127.0.0.1:7341");
+
+        s.listen = "0.0.0.0:8080".into();
+        assert!(s.allows_network_access());
+        assert_eq!(s.with_network_access(false).unwrap(), "127.0.0.1:8080");
+        assert_eq!(s.with_network_access(true).unwrap(), "0.0.0.0:8080");
+
+        // Custom LAN or Tailscale IP is preserved when network access stays on.
+        s.listen = "192.168.88.26:7341".into();
+        assert!(s.allows_network_access());
+        assert_eq!(s.with_network_access(true).unwrap(), "192.168.88.26:7341");
+        assert_eq!(s.with_network_access(false).unwrap(), "127.0.0.1:7341");
+
+        // IPv6 loopback ↔ unspecified preserves port.
+        s.listen = "[::1]:7341".into();
+        assert!(!s.allows_network_access());
+        assert_eq!(s.with_network_access(true).unwrap(), "[::]:7341");
+        s.listen = "[::]:7341".into();
+        assert!(s.allows_network_access());
+        assert_eq!(s.with_network_access(false).unwrap(), "[::1]:7341");
+
+        // Invalid address fails cleanly instead of silently rewriting.
+        s.listen = "not-an-addr".into();
+        assert!(!s.allows_network_access());
+        assert!(s.with_network_access(true).is_err());
+
+        // runtime_config_differs ignores enabled and tray_* keys.
+        let a = ServerSettings::default();
+        let mut b = a.clone();
+        b.enabled = true;
+        b.tray_listen = "127.0.0.1:9999".into();
+        b.tray_accept_poll_ms = 500;
+        assert!(!a.runtime_config_differs(&b));
+        b.listen = "0.0.0.0:7341".into();
+        assert!(a.runtime_config_differs(&b));
     }
 }

@@ -637,9 +637,19 @@ impl From<ControlError> for ApiError {
     }
 }
 
-/// Keys that only take effect after a restart.
-fn needs_restart(key: &str) -> bool {
-    key.starts_with("server.") || key.starts_with("shortcuts.")
+/// Keys that only take effect after a restart of the given host.
+/// The tray app starts, stops, and restarts its managed HTTP server live, so
+/// only its own control listener (`server.tray_*`) and `shortcuts.*` wait for
+/// a restart.
+fn needs_restart(key: &str, host: &str) -> bool {
+    if key.starts_with("shortcuts.") {
+        return true;
+    }
+    if host == "tray" {
+        matches!(key, "server.tray_listen" | "server.tray_accept_poll_ms")
+    } else {
+        key.starts_with("server.")
+    }
 }
 
 fn settings_reply(ctx: &ControlContext, restart: &[String]) -> Result<Reply, ApiError> {
@@ -680,7 +690,7 @@ fn patch_settings(ctx: &ControlContext, body: &Value) -> Result<Reply, ApiError>
             .map_or_else(|| value.to_string(), str::to_owned);
         crate::cli::set(&mut saved, key, &text).map_err(|e| ApiError::bad(&e))?;
         crate::cli::set(&mut live, key, &text).map_err(|e| ApiError::bad(&e))?;
-        if needs_restart(key) {
+        if needs_restart(key, ctx.control.host()) {
             restart.push(key.clone());
         }
     }
@@ -1053,14 +1063,13 @@ pub struct TrayApi {
     stop: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<Result<(), String>>,
     settings_path: PathBuf,
-    /// The tray keeps this in step with its own settings.
-    pub settings: Arc<RwLock<Settings>>,
 }
 
 impl TrayApi {
     /// Stop serving and withdraw the published address.
     pub fn shutdown(self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.thread.thread().unpark();
         crate::control::unpublish(&self.settings_path, "tray");
         match self.thread.join() {
             Ok(Ok(())) => {}
@@ -1076,6 +1085,7 @@ pub fn start_tray_api(
     settings_path: &Path,
     root: PathBuf,
     control: Arc<dyn ControlHost>,
+    live: Arc<RwLock<Settings>>,
 ) -> Result<TrayApi, String> {
     let mut hosted = settings.clone();
     hosted.server.listen.clone_from(&hosted.server.tray_listen);
@@ -1102,9 +1112,8 @@ pub fn start_tray_api(
     let address = format!("http://{}", server.server_addr());
     crate::control::publish(settings_path, "tray", &address, Some(&secret))?;
     let stop = Arc::new(AtomicBool::new(false));
-    let live = Arc::new(RwLock::new(settings.clone()));
     let thread = {
-        let (stop, live, path) = (stop.clone(), live.clone(), settings_path.to_path_buf());
+        let (stop, path) = (stop.clone(), settings_path.to_path_buf());
         std::thread::spawn(move || {
             run_host(
                 server,
@@ -1122,7 +1131,107 @@ pub fn start_tray_api(
         stop,
         thread,
         settings_path: settings_path.to_path_buf(),
-        settings: live,
+    })
+}
+
+/// Configurable HTTP API server managed by the desktop tray app.
+pub struct HttpServerHandle {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<Result<(), String>>>,
+    listen_addr: String,
+    auth_enabled: bool,
+}
+
+impl HttpServerHandle {
+    /// The actual bound `IP:port` of the listener.
+    pub fn listen_addr(&self) -> &str {
+        &self.listen_addr
+    }
+
+    /// Whether bearer token authentication is enabled on this listener.
+    pub fn auth_enabled(&self) -> bool {
+        self.auth_enabled
+    }
+
+    /// Stop accepting new requests, close the listening socket, and drain
+    /// active workers.
+    pub fn shutdown(mut self) {
+        self.stop_inner();
+    }
+
+    fn stop_inner(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            thread.thread().unpark();
+            match thread.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => eprintln!("error: HTTP server stopped with an error: {error}"),
+                Err(_) => eprintln!("error: HTTP server thread panicked"),
+            }
+        }
+    }
+}
+
+impl Drop for HttpServerHandle {
+    fn drop(&mut self) {
+        self.stop_inner();
+    }
+}
+
+/// Start the configurable HTTP API server (`settings.server.listen`) inside
+/// the desktop tray app. Unlike [`start_tray_api`], authentication follows
+/// `server.token_file` (optional for `/v1/speak`, matching `smart-voices
+/// serve`), and `on_exit` is called if the listener stops unexpectedly.
+pub fn start_http_server(
+    settings: &Settings,
+    settings_path: &Path,
+    root: PathBuf,
+    control: Arc<dyn ControlHost>,
+    live: Arc<RwLock<Settings>>,
+    on_exit: impl FnOnce(Result<(), String>) + Send + 'static,
+) -> Result<HttpServerHandle, String> {
+    settings.server.validate()?;
+    let token = token(&settings.server.token_file)?;
+    let auth_enabled = token.is_some();
+    let server = Server::http(&settings.server.listen)
+        .map_err(|e| format!("Couldn't listen on {}: {e}", settings.server.listen))?;
+    let listen_addr = server.server_addr().to_string();
+    eprintln!(
+        "HTTP listening={listen_addr} auth={} concurrency={} queue={} max_chars={} max_body_bytes={} idle_unload_secs={} max_handlers={}",
+        if auth_enabled { "token" } else { "none" },
+        settings.server.max_concurrency,
+        settings.server.max_queue,
+        settings.server.max_chars,
+        settings.server.max_body_bytes,
+        settings.server.idle_unload_secs,
+        settings.server.max_handlers
+    );
+    let hosted = settings.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread = {
+        let (stop, path) = (stop.clone(), settings_path.to_path_buf());
+        std::thread::spawn(move || {
+            let result = run_host(
+                server,
+                hosted,
+                token,
+                stop.clone(),
+                live,
+                &path,
+                root,
+                control,
+            );
+            if !stop.load(Ordering::Relaxed) {
+                on_exit(result.clone());
+            }
+            result
+        })
+    };
+    Ok(HttpServerHandle {
+        stop,
+        thread: Some(thread),
+        listen_addr,
+        auth_enabled,
     })
 }
 
@@ -1398,6 +1507,7 @@ fn serve_http(
             }
         });
     }
+    drop(server);
     for rejection in rejections {
         rejection
             .join()
@@ -2153,6 +2263,7 @@ mod tests {
     fn server_settings_keys_validate_and_round_trip() {
         let mut settings = Settings::default();
         for (key, value) in [
+            ("enabled", "true"),
             ("listen", "0.0.0.0:0"),
             ("token_file", "/tmp/token"),
             ("max_concurrency", "2"),
@@ -2171,6 +2282,7 @@ mod tests {
             crate::cli::set(&mut settings, &format!("server.{key}"), value).unwrap();
         }
         for (key, value) in [
+            ("enabled", "yes"),
             ("listen", "bad"),
             ("max_concurrency", "0"),
             ("max_handlers", "0"),
@@ -2191,5 +2303,62 @@ mod tests {
         }
         let decoded: Settings = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
         assert_eq!(decoded, settings);
+    }
+
+    #[test]
+    fn needs_restart_applies_managed_http_server_keys_live_on_tray() {
+        assert!(!needs_restart("server.enabled", "tray"));
+        assert!(!needs_restart("server.listen", "tray"));
+        assert!(!needs_restart("server.max_concurrency", "tray"));
+        assert!(needs_restart("server.tray_listen", "tray"));
+        assert!(needs_restart("server.tray_accept_poll_ms", "tray"));
+        assert!(needs_restart("shortcuts.stop", "tray"));
+        assert!(needs_restart("server.enabled", "serve"));
+        assert!(needs_restart("server.listen", "serve"));
+    }
+
+    #[test]
+    fn managed_http_server_starts_serves_health_stops_and_releases_port() {
+        let dir =
+            std::env::temp_dir().join(format!("smart-voices-managed-http-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings_path = dir.join("settings.toml");
+        let mut settings = Settings::default();
+        settings.server.enabled = true;
+        settings.server.listen = "127.0.0.1:0".into();
+        let live = Arc::new(RwLock::new(settings.clone()));
+        let host: Arc<dyn ControlHost> = Arc::new(FakeHost::default());
+
+        let handle = start_http_server(
+            &settings,
+            &settings_path,
+            dir.clone(),
+            host.clone(),
+            live.clone(),
+            |_| {},
+        )
+        .unwrap();
+        let bound_addr = handle.listen_addr().to_string();
+        assert!(!handle.auth_enabled());
+
+        // Health endpoint responds over the managed listener.
+        let mut stream = TcpStream::connect(&bound_addr).unwrap();
+        stream
+            .write_all(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(response.contains(r#""contract":1"#), "{response}");
+
+        // Shutdown closes the socket so the exact same port can be bound again immediately.
+        handle.shutdown();
+        settings.server.listen = bound_addr.clone();
+        let restarted =
+            start_http_server(&settings, &settings_path, dir.clone(), host, live, |_| {}).unwrap();
+        assert_eq!(restarted.listen_addr(), bound_addr);
+        restarted.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -47,6 +47,7 @@ use crate::reader::model::ReaderModel;
 use crate::reader::render::Painter;
 use crate::reader::window::{PanelAction, ReaderWindow};
 use crate::sanitize::SanitizerOptions;
+use crate::server::HttpServerHandle;
 use crate::settings::{Settings, settings_path};
 use crate::shortcuts::{ShortcutAction, format_binding, parse_binding};
 use crate::zonos::{ZONOS_VOICES, ZonosVoiceGroup};
@@ -67,6 +68,8 @@ enum AppEvent {
     DownloadProgress(ModelId, u64, Option<u64>),
     DownloadDone(Result<(), String>),
     ReaderPainter(Box<Result<Painter, String>>),
+    /// Managed HTTP server thread exited unexpectedly.
+    HttpServerExited(u64, Result<(), String>),
     /// A request from the HTTP API or CLI; the reply goes back on the channel.
     Control(ControlRequest, mpsc::Sender<Result<Value, ControlError>>),
 }
@@ -271,9 +274,16 @@ pub fn run() -> i32 {
     // The API is how the CLI reaches this reading. The menu, shortcuts and
     // clipboard work without it, so a failure is shown and the app carries on.
     let control: Arc<dyn ControlHost> = Arc::new(TrayControl(Mutex::new(proxy.clone())));
+    let live_settings = Arc::new(RwLock::new(settings.clone()));
     let mut api_error = None;
     let api = settings_file.as_ref().and_then(|path| {
-        match crate::server::start_tray_api(&settings, path, models_root.clone(), control) {
+        match crate::server::start_tray_api(
+            &settings,
+            path,
+            models_root.clone(),
+            control.clone(),
+            live_settings.clone(),
+        ) {
             Ok(api) => Some(api),
             Err(error) => {
                 eprintln!(
@@ -293,9 +303,20 @@ pub fn run() -> i32 {
         pronunciations,
         models_root,
         debug_latency,
+        control,
+        live_settings,
     );
-    app.api_settings = api.as_ref().map(|api| api.settings.clone());
     if let Some(message) = api_error {
+        app.startup_error = Some(match app.startup_error.take() {
+            Some(existing) => format!("{existing}\n{message}"),
+            None => message,
+        });
+    }
+    if app.settings.server.enabled
+        && let Err(message) = app.start_http_server()
+    {
+        eprintln!("Error: {message}");
+        notification::show("Couldn’t start HTTP server", &message);
         app.startup_error = Some(match app.startup_error.take() {
             Some(existing) => format!("{existing}\n{message}"),
             None => message,
@@ -320,6 +341,7 @@ pub fn run() -> i32 {
         });
     }
     let result = event_loop.run_app(&mut app);
+    app.stop_http_server();
     if let Some(api) = api {
         api.shutdown();
     }
@@ -344,8 +366,12 @@ struct App {
     proxy: EventLoopProxy<AppEvent>,
     settings: Settings,
     settings_path: Option<PathBuf>,
+    control: Arc<dyn ControlHost>,
     /// The API's copy of the settings, kept in step by `save_settings`.
-    api_settings: Option<Arc<RwLock<Settings>>>,
+    api_settings: Arc<RwLock<Settings>>,
+    /// Configurable HTTP server managed from Settings → HTTP Server.
+    http_server: Option<HttpServerHandle>,
+    http_server_generation: u64,
     /// The status line's full text, for API clients.
     status_text: String,
     pronunciations: Pronunciations,
@@ -414,6 +440,10 @@ struct App {
     edit_pron_item: Option<MenuItem>,
     open_settings_item: Option<MenuItem>,
     change_shortcuts_item: Option<MenuItem>,
+    http_server_status_item: Option<MenuItem>,
+    http_server_toggle_item: Option<MenuItem>,
+    http_server_network_item: Option<CheckMenuItem>,
+    http_server_configure_item: Option<MenuItem>,
     quit_item: Option<MenuItem>,
     show_reader_item: Option<CheckMenuItem>,
     animate_icon_item: Option<CheckMenuItem>,
@@ -482,6 +512,7 @@ impl ShownVoiceSet {
 }
 
 impl App {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         proxy: EventLoopProxy<AppEvent>,
         settings: Settings,
@@ -489,6 +520,8 @@ impl App {
         pronunciations: Pronunciations,
         models_root: PathBuf,
         debug_latency: bool,
+        control: Arc<dyn ControlHost>,
+        api_settings: Arc<RwLock<Settings>>,
     ) -> Self {
         let mut settings = settings;
         // An unknown saved id must not fail silently: warn loudly and use
@@ -530,7 +563,10 @@ impl App {
             proxy,
             settings,
             settings_path,
-            api_settings: None,
+            control,
+            api_settings,
+            http_server: None,
+            http_server_generation: 0,
             status_text: "Ready".to_string(),
             pronunciations,
             models_root,
@@ -578,6 +614,10 @@ impl App {
             edit_pron_item: None,
             open_settings_item: None,
             change_shortcuts_item: None,
+            http_server_status_item: None,
+            http_server_toggle_item: None,
+            http_server_network_item: None,
+            http_server_configure_item: None,
             quit_item: None,
             show_reader_item: None,
             animate_icon_item: None,
@@ -631,9 +671,7 @@ impl App {
     /// Persist the settings after a menu-check change; failures show in the
     /// status line.
     fn save_settings(&mut self) {
-        if let Some(api) = &self.api_settings
-            && let Ok(mut shared) = api.write()
-        {
+        if let Ok(mut shared) = self.api_settings.write() {
             shared.clone_from(&self.settings);
         }
         let result = match &self.settings_path {
@@ -642,6 +680,132 @@ impl App {
         };
         if let Err(err) = result {
             self.show_error(&err.to_string());
+        }
+    }
+
+    fn start_http_server(&mut self) -> Result<(), String> {
+        self.stop_http_server();
+        let path = self.settings_path.as_ref().ok_or_else(|| {
+            "Couldn't start HTTP server: settings directory is unavailable.".to_string()
+        })?;
+        self.http_server_generation = self.http_server_generation.wrapping_add(1);
+        let generation = self.http_server_generation;
+        let proxy = self.proxy.clone();
+        let handle = crate::server::start_http_server(
+            &self.settings,
+            path,
+            self.models_root.clone(),
+            self.control.clone(),
+            self.api_settings.clone(),
+            move |result| {
+                let _ = proxy.send_event(AppEvent::HttpServerExited(generation, result));
+            },
+        )?;
+        self.http_server = Some(handle);
+        self.update_http_server_menu();
+        Ok(())
+    }
+
+    fn stop_http_server(&mut self) {
+        self.http_server_generation = self.http_server_generation.wrapping_add(1);
+        if let Some(server) = self.http_server.take() {
+            server.shutdown();
+        }
+        self.update_http_server_menu();
+    }
+
+    fn update_http_server_menu(&self) {
+        let running = self
+            .http_server
+            .as_ref()
+            .map(|server| (server.listen_addr(), server.auth_enabled()));
+        if let Some(item) = &self.http_server_status_item {
+            item.set_text(http_server_status_label(
+                running,
+                &self.settings.server.listen,
+            ));
+        }
+        if let Some(item) = &self.http_server_toggle_item {
+            item.set_text(http_server_toggle_label(running.is_some()));
+        }
+        if let Some(item) = &self.http_server_network_item {
+            item.set_checked(self.settings.server.allows_network_access());
+        }
+    }
+
+    fn on_http_server_toggle(&mut self) {
+        if self.http_server.is_some() {
+            self.stop_http_server();
+            self.settings.server.enabled = false;
+            self.save_settings();
+            return;
+        }
+        match self.start_http_server() {
+            Ok(()) => {
+                self.settings.server.enabled = true;
+                self.save_settings();
+            }
+            Err(message) => {
+                eprintln!("Error: {message}");
+                notification::show("Couldn’t start HTTP server", &message);
+                self.show_error(&message);
+                self.update_http_server_menu();
+            }
+        }
+    }
+
+    fn on_http_server_network_toggled(&mut self) {
+        let allow = self
+            .http_server_network_item
+            .as_ref()
+            .is_some_and(CheckMenuItem::is_checked);
+        let previous = self.settings.server.listen.clone();
+        let next = match self.settings.server.with_network_access(allow) {
+            Ok(listen) => listen,
+            Err(message) => {
+                eprintln!("Error: {message}");
+                self.update_http_server_menu();
+                self.show_error(&message);
+                return;
+            }
+        };
+        if next == previous {
+            self.update_http_server_menu();
+            return;
+        }
+        let was_running = self.http_server.is_some();
+        self.settings.server.listen = next;
+        if was_running && let Err(message) = self.start_http_server() {
+            self.settings.server.listen = previous;
+            let full_error = match self.start_http_server() {
+                Ok(()) => message,
+                Err(restore_err) => {
+                    self.settings.server.enabled = false;
+                    self.save_settings();
+                    format!("{message} (failed to restore previous listener: {restore_err})")
+                }
+            };
+            eprintln!("Error: {full_error}");
+            notification::show("Couldn’t restart HTTP server", &full_error);
+            self.show_error(&full_error);
+            self.update_http_server_menu();
+            return;
+        }
+        self.update_http_server_menu();
+        self.save_settings();
+    }
+
+    fn on_http_server_exited(&mut self, generation: u64, result: Result<(), String>) {
+        if generation != self.http_server_generation {
+            return;
+        }
+        self.http_server = None;
+        self.update_http_server_menu();
+        if let Err(error) = result {
+            let message = format!("HTTP server stopped: {error}");
+            eprintln!("Error: {message}");
+            notification::show("HTTP server stopped", &message);
+            self.show_error(&message);
         }
     }
 
@@ -896,6 +1060,45 @@ impl App {
         let edit_pron_item = MenuItem::new("Edit Pronunciations…", true, None);
         let open_settings_item = MenuItem::new("Open Settings File…", true, None);
 
+        let http_server_menu = Submenu::new("HTTP Server", true);
+        let http_server_status_item = MenuItem::new(
+            http_server_status_label(
+                self.http_server
+                    .as_ref()
+                    .map(|server| (server.listen_addr(), server.auth_enabled())),
+                &self.settings.server.listen,
+            ),
+            false,
+            None,
+        );
+        let http_server_toggle_item = MenuItem::new(
+            http_server_toggle_label(self.http_server.is_some()),
+            true,
+            None,
+        );
+        let http_server_network_item = CheckMenuItem::new(
+            "Allow Network Access",
+            true,
+            self.settings.server.allows_network_access(),
+            None,
+        );
+        let http_server_configure_item = MenuItem::new("Configure…", true, None);
+        http_server_menu
+            .append(&http_server_status_item)
+            .map_err(menu_build_error)?;
+        http_server_menu
+            .append(&http_server_toggle_item)
+            .map_err(menu_build_error)?;
+        http_server_menu
+            .append(&http_server_network_item)
+            .map_err(menu_build_error)?;
+        http_server_menu
+            .append(&PredefinedMenuItem::separator())
+            .map_err(menu_build_error)?;
+        http_server_menu
+            .append(&http_server_configure_item)
+            .map_err(menu_build_error)?;
+
         let shortcuts_menu = Submenu::new("Shortcuts", true);
         for label in [
             format!("Read / Pause: {}", format_binding(&shortcuts.read_or_pause)),
@@ -969,6 +1172,9 @@ impl App {
             .map_err(menu_build_error)?;
         settings_menu
             .append(&PredefinedMenuItem::separator())
+            .map_err(menu_build_error)?;
+        settings_menu
+            .append(&http_server_menu)
             .map_err(menu_build_error)?;
         settings_menu
             .append(&shortcuts_menu)
@@ -1046,6 +1252,10 @@ impl App {
         self.edit_pron_item = Some(edit_pron_item);
         self.open_settings_item = Some(open_settings_item);
         self.change_shortcuts_item = Some(change_shortcuts_item);
+        self.http_server_status_item = Some(http_server_status_item);
+        self.http_server_toggle_item = Some(http_server_toggle_item);
+        self.http_server_network_item = Some(http_server_network_item);
+        self.http_server_configure_item = Some(http_server_configure_item);
         self.quit_item = Some(quit_item);
         self.show_reader_item = Some(show_reader_item);
         self.animate_icon_item = Some(animate_icon_item);
@@ -1700,7 +1910,9 @@ impl App {
                 event_loop.exit();
             }
             ControlRequest::ApplySettings(settings) => {
-                self.apply_settings(event_loop, *settings);
+                if let Err(message) = self.apply_settings(event_loop, *settings) {
+                    return Err(ControlError::new(500, "http_server", message));
+                }
             }
         }
         Ok(self.control_status())
@@ -1708,7 +1920,13 @@ impl App {
 
     /// Make new settings take effect as if each one had been picked in the
     /// menu, and leave the menu showing them.
-    fn apply_settings(&mut self, event_loop: &ActiveEventLoop, new: Settings) {
+    fn apply_settings(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        new: Settings,
+    ) -> Result<(), String> {
+        let old_server = self.settings.server.clone();
+        let was_running = self.http_server.is_some();
         if new.model != self.model {
             self.on_model_selected(new.model);
         }
@@ -1790,7 +2008,38 @@ impl App {
         if let Some(player) = &self.player {
             player.set_normalize(self.settings.normalize_options());
         }
+        if self.settings.server.enabled {
+            let needs_start =
+                !was_running || old_server.runtime_config_differs(&self.settings.server);
+            if needs_start && let Err(message) = self.start_http_server() {
+                self.settings.server = old_server;
+                let full_error = if was_running {
+                    match self.start_http_server() {
+                        Ok(()) => message,
+                        Err(restore_err) => {
+                            self.settings.server.enabled = false;
+                            format!(
+                                "{message} (failed to restore previous listener: {restore_err})"
+                            )
+                        }
+                    }
+                } else {
+                    self.settings.server.enabled = false;
+                    message
+                };
+                self.save_settings();
+                self.update_http_server_menu();
+                eprintln!("Error: {full_error}");
+                notification::show("Couldn’t start HTTP server", &full_error);
+                self.show_error(&full_error);
+                return Err(full_error);
+            }
+        } else if was_running {
+            self.stop_http_server();
+        }
+        self.update_http_server_menu();
         self.save_settings();
+        Ok(())
     }
 
     /// The normalizer checks already hold their new state (muda flips them on
@@ -2023,6 +2272,24 @@ impl App {
             .map(|(wake_up_ms, _)| *wake_up_ms)
         {
             self.on_wake_up_selected(wake_up_ms);
+        } else if self
+            .http_server_toggle_item
+            .as_ref()
+            .is_some_and(|item| id == item.id())
+        {
+            self.on_http_server_toggle();
+        } else if self
+            .http_server_network_item
+            .as_ref()
+            .is_some_and(|item| id == item.id())
+        {
+            self.on_http_server_network_toggled();
+        } else if self
+            .http_server_configure_item
+            .as_ref()
+            .is_some_and(|item| id == item.id())
+        {
+            self.open_settings_file();
         } else if self
             .edit_pron_item
             .as_ref()
@@ -2543,6 +2810,9 @@ impl ApplicationHandler<AppEvent> for App {
                     Err(err) => eprintln!("Warning: Couldn't prewarm the reading panel: {err}"),
                 }
             }
+            AppEvent::HttpServerExited(generation, result) => {
+                self.on_http_server_exited(generation, result);
+            }
             AppEvent::Control(request, reply) => {
                 let result = self.on_control(event_loop, request);
                 // Run the same refresh as every event before answering, so the
@@ -2799,12 +3069,26 @@ fn download_label(model: ModelId) -> &'static str {
     }
 }
 
+/// Status line at the top of Settings → HTTP Server.
+fn http_server_status_label(running: Option<(&str, bool)>, configured_listen: &str) -> String {
+    match running {
+        Some((addr, true)) => format!("Running on {addr} (token auth)"),
+        Some((addr, false)) => format!("Running on {addr}"),
+        None => format!("Stopped ({configured_listen})"),
+    }
+}
+
+/// Action label for Settings → HTTP Server's start/stop button.
+fn http_server_toggle_label(running: bool) -> &'static str {
+    if running { "Stop" } else { "Start" }
+}
+
 /// Top-level titles of the `Settings` submenu in display order (`None` =
 /// separator), mirroring the append order in `create_tray`. The built menu
 /// can't be inspected in tests, so the test below pins this list against the
 /// owner-approved layout instead.
 #[cfg(test)]
-fn settings_menu_order() -> [Option<&'static str>; 16] {
+fn settings_menu_order() -> [Option<&'static str>; 17] {
     [
         Some("Voice Model"),
         Some("English Voice"),
@@ -2819,6 +3103,7 @@ fn settings_menu_order() -> [Option<&'static str>; 16] {
         Some("Animate Icon While Reading"),
         Some("Free Memory When Idle"),
         None,
+        Some("HTTP Server"),
         Some("Shortcuts"),
         Some("Edit Pronunciations…"),
         Some("Open Settings File…"),
@@ -2929,6 +3214,24 @@ mod tests {
     }
 
     #[test]
+    fn http_server_menu_labels_reflect_running_auth_and_stopped_states() {
+        assert_eq!(
+            http_server_status_label(None, "127.0.0.1:7341"),
+            "Stopped (127.0.0.1:7341)"
+        );
+        assert_eq!(
+            http_server_status_label(Some(("0.0.0.0:7341", false)), "0.0.0.0:7341"),
+            "Running on 0.0.0.0:7341"
+        );
+        assert_eq!(
+            http_server_status_label(Some(("0.0.0.0:7341", true)), "0.0.0.0:7341"),
+            "Running on 0.0.0.0:7341 (token auth)"
+        );
+        assert_eq!(http_server_toggle_label(false), "Start");
+        assert_eq!(http_server_toggle_label(true), "Stop");
+    }
+
+    #[test]
     fn settings_menu_lists_model_and_voices_first_in_owner_order() {
         assert_eq!(
             settings_menu_order(),
@@ -2946,6 +3249,7 @@ mod tests {
                 Some("Animate Icon While Reading"),
                 Some("Free Memory When Idle"),
                 None,
+                Some("HTTP Server"),
                 Some("Shortcuts"),
                 Some("Edit Pronunciations…"),
                 Some("Open Settings File…"),

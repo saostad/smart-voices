@@ -129,6 +129,10 @@ The `Settings` submenu holds everything customizable:
   bundle sets it for Finder and Dock launches, and other starts (login item,
   command line) restart once with it. Set `MallocLargeCache` yourself to skip
   this.
+- `HTTP Server` — start or stop the desktop app's HTTP API server (persisted as
+  `server.enabled`), toggle `Allow Network Access` (`0.0.0.0` vs `127.0.0.1`
+  while keeping the configured port), or open `settings.toml` (`Configure…`) to
+  customize the port, `server.token_file`, concurrency, or limits.
 - `Shortcuts` — shows the current bindings; change them in `settings.toml`
   and restart.
 - `Edit Pronunciations…` / `Open Settings File…` — teach the app words
@@ -437,6 +441,7 @@ The settings table and defaults are:
 
 | Flag | Settings key | Default | Validation |
 |---|---|---|---|
+| (tray only) | server.enabled | false | boolean; start/stop the HTTP server from the desktop app |
 | --listen | server.listen | 127.0.0.1:7341 | IP address:port (IPv6 in brackets) |
 | --token-file | server.token_file | "" (auth off) | readable nonempty file when set |
 | --max-concurrency | server.max_concurrency | 1 | positive integer |
