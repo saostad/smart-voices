@@ -85,36 +85,35 @@ permissions and Do Not Disturb settings.
 
 The `Settings` submenu holds everything customizable:
 
-- `Voice Model` — Fast, Small, Paradee, Phonon or Zonos; switching reloads
-  the voice and changes which voices `English Voice` lists.
-- `English Voice` — the selected model's voices: 28 Kokoro voices grouped by
-  accent and gender for Fast/Small, 4 distilled Kokoro voices for Paradee,
-  Default plus 37 catalog voices in American, British and Characters groups
-  for Phonon, or 10 voices in American, British · Irish and Characters
-  groups for Zonos.
-- `Persian Voice` — `Tiny Ava (Parisa — fast, recommended)` is the default
-  lightweight Persian voice; `Pocket v2 (best quality)` and `Pocket v1` offer
-  a larger, more expressive voice below it. The Piper voices (Amir,
-  Gyro, Reza Ibrahim, Ganji, Ganji Adabi) are smaller downloads and start
-  faster, with lower quality.
-  English words inside Persian text are read with Persian pronunciation.
-  Unknown words are approximated, and a notice says so.
-  To fix a word, open `Edit Pronunciations…` and add it with its Persian spelling.
+- `English (<Model> · <Voice>)` — everything for English speech:
+  - `Model` — Kokoro Fast, Kokoro Small, Paradee, Phonon or Zonos; switching
+    reloads the voice and updates the `Voice` submenu beneath it.
+  - `Voice (<Model>)` — the selected model's voices: 28 Kokoro voices grouped by
+    accent and gender for Kokoro Fast/Small, 4 distilled Kokoro voices for
+    Paradee, Default plus 37 catalog voices in American, British and Characters
+    groups for Phonon, or 10 voices in American, British · Irish and Characters
+    groups for Zonos.
+  - `Read Numbers and Symbols Naturally` — say numbers, dates, money, codes,
+    units and symbols the way a person would.
+  - `Fix Hard Names and Foreign Words` — off by default; respell about 25,000
+    hard names and foreign words. It helps names a voice gets badly wrong and
+    can hurt ones it already says well.
+  - `Date Order (09/10)` — month first (the default) or day first, for dates
+    that could be either. A date elsewhere in the text that can only be one way,
+    like 25/10, settles it for that text.
+- `Persian (<Model>)` — everything for Persian speech:
+  - `Model` — `Tiny Ava (~21 MB, fast, recommended)` is the default lightweight
+    Persian model (built-in Parisa voice); `Pocket v2 (~230 MB, best quality)`
+    and `Pocket v1` offer a larger, more expressive voice; `Piper (~67 MB, 5
+    voices)` is lightweight and enables voice selection below.
+  - `Voice (Piper)` — enabled when `Piper` is selected (Amir, Gyro, Reza
+    Ibrahim, Ganji, Ganji Adabi); displays the single built-in voice for Tiny
+    Ava and Pocket.
+    English words inside Persian text are read with Persian pronunciation.
+    Unknown words are approximated, and a notice says so.
+    To fix a word, open `Edit Pronunciations…` and add it with its Persian spelling.
 - `Reading Speed` — 0.75× to 2×.
-- `Launch at Login` — start with your computer (reflects the real system
-  state).
-- `Watch the Clipboard` — turn clipboard watching off entirely.
-- `Show Reading Panel While Reading` — show the panel automatically while
-  reading.
-- `Animate Icon While Reading` — animate the tray icon while reading.
-- `Read Numbers and Symbols Naturally` — with English voices, say numbers,
-  dates, money, codes, units and symbols the way a person would.
-- `Read Dates Like 09/10 As` — month first (the default) or day first, for
-  dates that could be either. A date elsewhere in the text that can only be
-  one way, like 25/10, settles it for that text.
-- `Fix Hard Names and Foreign Words` — off by default. With English voices,
-  respell about 25,000 hard names and foreign words. It helps names a voice
-  gets badly wrong and can hurt ones it already says well.
+- `Pause Length` — Short, Normal, Long, or Full model pauses.
 - `Speaker Wake-Up` — for the speaker in use right now (named at the top of
   the submenu), play ¼–3 seconds of silence before reading so a Bluetooth
   speaker that sleeps when idle doesn't cut off the first words. Each speaker
@@ -122,6 +121,12 @@ The `Settings` submenu holds everything customizable:
   `settings.toml` as `[output_devices."JBL Flip 5"]` / `wake_up_ms = 500`
   (0–5000); on Linux the PipeWire / PulseAudio sink name also works as the
   key.
+- `Launch at Login` — start with your computer (reflects the real system
+  state).
+- `Watch the Clipboard` — turn clipboard watching off entirely.
+- `Show Reading Panel While Reading` — show the panel automatically while
+  reading.
+- `Animate Icon While Reading` — animate the tray icon while reading.
 - `Free Memory When Idle` — free the voice memory after 1–60 minutes, or
   `Never`. The timer counts from when reading stops or is paused; resuming a
   paused reading after that reloads the voice first. On macOS the app runs

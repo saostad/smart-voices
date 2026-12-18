@@ -407,18 +407,20 @@ struct App {
     launch_at_login_item: Option<CheckMenuItem>,
     watch_item: Option<CheckMenuItem>,
     autoread_item: Option<CheckMenuItem>,
+    /// The "English (Model · Voice)" submenu handle (title updates dynamically).
+    english_menu: Option<Submenu>,
     voice_items: Vec<(String, CheckMenuItem)>,
     /// Disabled Kokoro group headers in `VoiceGroup::ALL` order (kept so the
     /// Kokoro/Phonon voice sets can be swapped).
     voice_headers: Vec<MenuItem>,
-    /// The "English Voice" submenu handle (for the voice-set swap).
+    /// The English "Voice (<Model>)" submenu handle (for the voice-set swap and title).
     english_voice_menu: Option<Submenu>,
     /// Phonon voice checks: the `"Default"` item first, then every catalog
     /// voice (`voice.id`, labeled `voice.name`).
     phonon_voice_items: Vec<(&'static str, CheckMenuItem)>,
     /// Disabled Phonon group headers in `PhononVoiceGroup::ALL` order.
     phonon_voice_headers: Vec<MenuItem>,
-    /// Which model's voice set the "English Voice" submenu currently shows.
+    /// Which model's voice set the "Voice" submenu currently shows.
     voice_set_shown: ShownVoiceSet,
     /// Paradee voice checks (the four model voices, no group headers).
     paradee_voice_items: Vec<(&'static str, CheckMenuItem)>,
@@ -426,7 +428,16 @@ struct App {
     zonos_voice_items: Vec<(&'static str, CheckMenuItem)>,
     /// Disabled Zonos group headers in `ZonosVoiceGroup::ALL` order.
     zonos_voice_headers: Vec<MenuItem>,
+    /// The "Persian (<Model>)" submenu handle (title updates dynamically).
+    persian_menu: Option<Submenu>,
+    /// Persian model choices (`Tiny Ava`, `Pocket v2`, `Pocket v1`, `Piper`).
+    persian_model_items: Vec<(PersianModel, CheckMenuItem)>,
+    /// The Persian "Voice" submenu (enabled for Piper; disabled info label for single-voice models).
+    persian_voice_menu: Option<Submenu>,
+    /// Piper voice checks under `Persian → Voice (Piper)`.
     persian_voice_items: Vec<(PersianVoice, CheckMenuItem)>,
+    /// Last chosen Piper voice so switching away from Piper and back remembers it.
+    last_piper_voice: PersianVoice,
     speed_items: Vec<(f32, CheckMenuItem)>,
     pause_items: Vec<(f32, CheckMenuItem)>,
     model_items: Vec<(ModelVariant, CheckMenuItem)>,
@@ -489,6 +500,41 @@ struct App {
     last_copy_time: Option<Instant>,
     /// Copy→read time for the reading awaiting its first audio.
     pending_copy_to_read_ms: Option<u64>,
+}
+
+/// Persian model families shown in `Settings → Persian → Model`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PersianModel {
+    TinyAva,
+    PocketV2,
+    PocketV1,
+    Piper,
+}
+
+impl PersianModel {
+    const ALL: [Self; 4] = [Self::TinyAva, Self::PocketV2, Self::PocketV1, Self::Piper];
+
+    fn from_voice(voice: PersianVoice) -> Self {
+        match voice {
+            PersianVoice::TinyAva => Self::TinyAva,
+            PersianVoice::PocketV2 => Self::PocketV2,
+            PersianVoice::Pocket => Self::PocketV1,
+            PersianVoice::Amir
+            | PersianVoice::Gyro
+            | PersianVoice::RezaIbrahim
+            | PersianVoice::Ganji
+            | PersianVoice::GanjiAdabi => Self::Piper,
+        }
+    }
+
+    fn menu_label(self) -> &'static str {
+        match self {
+            Self::TinyAva => "Tiny Ava (~21 MB, fast, recommended)",
+            Self::PocketV2 => "Pocket v2 (~230 MB, best quality)",
+            Self::PocketV1 => "Pocket v1 (~230 MB)",
+            Self::Piper => "Piper (~67 MB, 5 voices)",
+        }
+    }
 }
 
 /// The "English Voice" submenu's voice set for the selected model.
@@ -559,6 +605,11 @@ impl App {
             settings.zonos_voice = crate::zonos::DEFAULT_ZONOS_VOICE.to_string();
         }
         let model = settings.model;
+        let last_piper_voice = if settings.persian_voice.is_piper() {
+            settings.persian_voice
+        } else {
+            PersianVoice::Amir
+        };
         Self {
             proxy,
             settings,
@@ -594,6 +645,7 @@ impl App {
             launch_at_login_item: None,
             watch_item: None,
             autoread_item: None,
+            english_menu: None,
             voice_items: Vec::new(),
             voice_headers: Vec::new(),
             english_voice_menu: None,
@@ -603,7 +655,11 @@ impl App {
             paradee_voice_items: Vec::new(),
             zonos_voice_items: Vec::new(),
             zonos_voice_headers: Vec::new(),
+            persian_menu: None,
+            persian_model_items: Vec::new(),
+            persian_voice_menu: None,
             persian_voice_items: Vec::new(),
+            last_piper_voice,
             speed_items: Vec::new(),
             pause_items: Vec::new(),
             model_items: Vec::new(),
@@ -862,7 +918,7 @@ impl App {
             self.settings.respell_names,
             None,
         );
-        let date_order_menu = Submenu::new("Read Dates Like 09/10 As", true);
+        let date_order_menu = Submenu::new("Date Order (09/10)", true);
         let mut date_order_items = Vec::new();
         for (order, label) in [
             (DateOrder::MonthFirst, "Month First (September 10)"),
@@ -880,17 +936,22 @@ impl App {
         );
         let quit_item = MenuItem::new("Quit Smart Voices", true, None);
 
-        let model_menu = Submenu::new("Voice Model", true);
+        let model_menu = Submenu::new("Model", true);
         let mut model_items = Vec::with_capacity(ModelVariant::ALL.len());
         for variant in ModelVariant::ALL {
-            let item = CheckMenuItem::new(variant.label(), true, variant == self.model, None);
+            let item = CheckMenuItem::new(
+                english_model_menu_label(variant),
+                true,
+                variant == self.model,
+                None,
+            );
             model_menu.append(&item).map_err(menu_build_error)?;
             model_items.push((variant, item));
         }
 
-        let english_voice_menu = Submenu::new("English Voice", true);
-        // Both voice sets are built; only the selected model's set is
-        // appended (the other stays stored for the swap in
+        let english_voice_menu = Submenu::new(english_voice_menu_title(self.model), true);
+        // All model voice sets are built; only the selected model's set is
+        // appended (the others stay stored for the swap in
         // `update_english_voice_state`).
         let mut voice_headers = Vec::with_capacity(4);
         let mut voice_items = Vec::with_capacity(VOICES.len());
@@ -961,27 +1022,45 @@ impl App {
             english_voice_menu.append(entry).map_err(menu_build_error)?;
         }
 
-        let persian_voice_menu = Submenu::new("Persian Voice", true);
-        let mut persian_voice_items = Vec::with_capacity(PERSIAN_VOICES.len());
-        for voice in PERSIAN_VOICES {
-            if voice.is_piper() {
-                continue;
-            }
-            let item = CheckMenuItem::new(
-                voice.label(),
-                true,
-                voice == self.settings.persian_voice,
-                None,
-            );
-            persian_voice_menu.append(&item).map_err(menu_build_error)?;
-            persian_voice_items.push((voice, item));
-        }
-        persian_voice_menu
+        let english_menu = Submenu::new(
+            english_menu_title(self.model, &self.english_active_voice_name()),
+            true,
+        );
+        english_menu.append(&model_menu).map_err(menu_build_error)?;
+        english_menu
+            .append(&english_voice_menu)
+            .map_err(menu_build_error)?;
+        english_menu
             .append(&PredefinedMenuItem::separator())
             .map_err(menu_build_error)?;
-        persian_voice_menu
-            .append(&MenuItem::new("Piper (smaller, faster)", false, None))
+        english_menu
+            .append(&normalize_text_item)
             .map_err(menu_build_error)?;
+        english_menu
+            .append(&respell_names_item)
+            .map_err(menu_build_error)?;
+        english_menu
+            .append(&date_order_menu)
+            .map_err(menu_build_error)?;
+
+        let active_persian_model = PersianModel::from_voice(self.settings.persian_voice);
+        let persian_model_menu = Submenu::new("Model", true);
+        let mut persian_model_items = Vec::with_capacity(PersianModel::ALL.len());
+        for model in PersianModel::ALL {
+            let item = CheckMenuItem::new(
+                model.menu_label(),
+                true,
+                model == active_persian_model,
+                None,
+            );
+            persian_model_menu.append(&item).map_err(menu_build_error)?;
+            persian_model_items.push((model, item));
+        }
+
+        let (persian_voice_label, persian_voice_enabled) =
+            persian_voice_menu_state(self.settings.persian_voice);
+        let persian_voice_menu = Submenu::new(persian_voice_label, persian_voice_enabled);
+        let mut persian_voice_items = Vec::new();
         for voice in PERSIAN_VOICES {
             if !voice.is_piper() {
                 continue;
@@ -995,6 +1074,14 @@ impl App {
             persian_voice_menu.append(&item).map_err(menu_build_error)?;
             persian_voice_items.push((voice, item));
         }
+
+        let persian_menu = Submenu::new(persian_menu_title(self.settings.persian_voice), true);
+        persian_menu
+            .append(&persian_model_menu)
+            .map_err(menu_build_error)?;
+        persian_menu
+            .append(&persian_voice_menu)
+            .map_err(menu_build_error)?;
 
         let pause_menu = Submenu::new("Pause Length", true);
         let mut pause_items = Vec::new();
@@ -1126,19 +1213,19 @@ impl App {
         // sync (tray-icon menus can't be inspected in tests).
         let settings_menu = Submenu::new("Settings", true);
         settings_menu
-            .append(&model_menu)
+            .append(&english_menu)
             .map_err(menu_build_error)?;
         settings_menu
-            .append(&english_voice_menu)
+            .append(&persian_menu)
             .map_err(menu_build_error)?;
         settings_menu
-            .append(&persian_voice_menu)
-            .map_err(menu_build_error)?;
-        settings_menu
-            .append(&pause_menu)
+            .append(&PredefinedMenuItem::separator())
             .map_err(menu_build_error)?;
         settings_menu
             .append(&speed_menu)
+            .map_err(menu_build_error)?;
+        settings_menu
+            .append(&pause_menu)
             .map_err(menu_build_error)?;
         settings_menu
             .append(&wake_up_menu)
@@ -1157,15 +1244,6 @@ impl App {
             .map_err(menu_build_error)?;
         settings_menu
             .append(&animate_icon_item)
-            .map_err(menu_build_error)?;
-        settings_menu
-            .append(&normalize_text_item)
-            .map_err(menu_build_error)?;
-        settings_menu
-            .append(&respell_names_item)
-            .map_err(menu_build_error)?;
-        settings_menu
-            .append(&date_order_menu)
             .map_err(menu_build_error)?;
         settings_menu
             .append(&unload_menu)
@@ -1233,6 +1311,7 @@ impl App {
         self.launch_at_login_item = Some(launch_at_login_item);
         self.watch_item = Some(watch_item);
         self.autoread_item = Some(autoread_item);
+        self.english_menu = Some(english_menu);
         self.voice_items = voice_items;
         self.voice_headers = voice_headers;
         self.english_voice_menu = Some(english_voice_menu);
@@ -1242,6 +1321,9 @@ impl App {
         self.paradee_voice_items = paradee_voice_items;
         self.zonos_voice_items = zonos_voice_items;
         self.zonos_voice_headers = zonos_voice_headers;
+        self.persian_menu = Some(persian_menu);
+        self.persian_model_items = persian_model_items;
+        self.persian_voice_menu = Some(persian_voice_menu);
         self.persian_voice_items = persian_voice_items;
         self.speed_items = speed_items;
         self.pause_items = pause_items;
@@ -2226,6 +2308,13 @@ impl App {
             .map(|(id, _)| *id)
         {
             self.on_phonon_voice_selected(id);
+        } else if let Some(model) = self
+            .persian_model_items
+            .iter()
+            .find(|(_, item)| id == item.id())
+            .map(|(model, _)| *model)
+        {
+            self.on_persian_model_selected(model);
         } else if let Some(voice) = self
             .persian_voice_items
             .iter()
@@ -2375,6 +2464,7 @@ impl App {
             player.set_voice(voice);
         }
         self.update_voice_checks();
+        self.update_english_menu_labels();
         self.save_settings();
     }
 
@@ -2392,6 +2482,7 @@ impl App {
             player.set_voice(id);
         }
         self.update_phonon_voice_checks();
+        self.update_english_menu_labels();
         self.save_settings();
     }
 
@@ -2409,6 +2500,7 @@ impl App {
             player.set_voice(id);
         }
         self.update_paradee_voice_checks();
+        self.update_english_menu_labels();
         self.save_settings();
     }
 
@@ -2426,6 +2518,7 @@ impl App {
             player.set_voice(id);
         }
         self.update_zonos_voice_checks();
+        self.update_english_menu_labels();
         self.save_settings();
     }
 
@@ -2435,22 +2528,64 @@ impl App {
         }
     }
 
+    fn english_active_voice_name(&self) -> String {
+        english_active_voice_name(&self.settings, self.model)
+    }
+
+    fn update_english_menu_labels(&self) {
+        if let Some(menu) = &self.english_menu {
+            menu.set_text(english_menu_title(
+                self.model,
+                &self.english_active_voice_name(),
+            ));
+        }
+        if let Some(menu) = &self.english_voice_menu {
+            menu.set_text(english_voice_menu_title(self.model));
+        }
+    }
+
+    /// A Persian model item was clicked in `Settings → Persian → Model`.
+    fn on_persian_model_selected(&mut self, model: PersianModel) {
+        let voice = match model {
+            PersianModel::TinyAva => PersianVoice::TinyAva,
+            PersianModel::PocketV2 => PersianVoice::PocketV2,
+            PersianModel::PocketV1 => PersianVoice::Pocket,
+            PersianModel::Piper => self.last_piper_voice,
+        };
+        self.on_persian_voice_selected(voice);
+    }
+
     /// A Persian voice item was clicked (muda already flipped its check;
     /// re-sync all of them so exactly one stays checked). Applies from the
     /// next chunk; if its model isn't installed it downloads on the next
     /// Persian reading (existing flow).
     fn on_persian_voice_selected(&mut self, voice: PersianVoice) {
+        if voice.is_piper() {
+            self.last_piper_voice = voice;
+        }
         self.settings.persian_voice = voice;
         if let Some(player) = &self.player {
             player.set_persian_voice(voice);
         }
-        self.update_persian_voice_checks();
+        self.update_persian_menu_state();
         self.save_settings();
     }
 
-    fn update_persian_voice_checks(&self) {
+    fn update_persian_menu_state(&self) {
+        let active_model = PersianModel::from_voice(self.settings.persian_voice);
+        for (model, item) in &self.persian_model_items {
+            item.set_checked(*model == active_model);
+        }
         for (voice, item) in &self.persian_voice_items {
             item.set_checked(*voice == self.settings.persian_voice);
+        }
+        if let Some(menu) = &self.persian_voice_menu {
+            let (label, enabled) = persian_voice_menu_state(self.settings.persian_voice);
+            menu.set_text(label);
+            menu.set_enabled(enabled);
+        }
+        if let Some(menu) = &self.persian_menu {
+            menu.set_text(persian_menu_title(self.settings.persian_voice));
         }
     }
 
@@ -2501,6 +2636,7 @@ impl App {
         }
         self.update_model_checks();
         self.update_english_voice_state();
+        self.update_english_menu_labels();
     }
 
     fn update_model_checks(&self) {
@@ -3069,6 +3205,92 @@ fn download_label(model: ModelId) -> &'static str {
     }
 }
 
+/// Short model name shown in `Settings → English (<Model> · <Voice>)`.
+fn english_model_short_name(variant: ModelVariant) -> &'static str {
+    match variant {
+        ModelVariant::Fast => "Kokoro Fast",
+        ModelVariant::Small => "Kokoro Small",
+        ModelVariant::Paradee => "Paradee",
+        ModelVariant::Phonon => "Phonon",
+        ModelVariant::Zonos => "Zonos",
+    }
+}
+
+/// Label for each English model choice in `Settings → English → Model`.
+fn english_model_menu_label(variant: ModelVariant) -> &'static str {
+    match variant {
+        ModelVariant::Fast => "Kokoro Fast (~350 MB)",
+        ModelVariant::Small => "Kokoro Small (~130 MB, low memory)",
+        ModelVariant::Paradee => "Paradee (~9 MB, fastest)",
+        ModelVariant::Phonon => "Phonon (~103 MB, high quality)",
+        ModelVariant::Zonos => "Zonos (~1.1 GB, studio quality)",
+    }
+}
+
+/// Title of the model-dependent voice submenu under `Settings → English`.
+fn english_voice_menu_title(variant: ModelVariant) -> &'static str {
+    match variant {
+        ModelVariant::Fast | ModelVariant::Small => "Voice (Kokoro)",
+        ModelVariant::Paradee => "Voice (Paradee)",
+        ModelVariant::Phonon => "Voice (Phonon)",
+        ModelVariant::Zonos => "Voice (Zonos)",
+    }
+}
+
+/// Display name of the currently active English voice for `model`.
+fn english_active_voice_name(settings: &Settings, model: ModelVariant) -> String {
+    match model {
+        ModelVariant::Fast | ModelVariant::Small => {
+            voice_short_name(&settings.voice).unwrap_or_else(|| settings.voice.clone())
+        }
+        ModelVariant::Paradee => voice_short_name(&settings.paradee_voice)
+            .unwrap_or_else(|| settings.paradee_voice.clone()),
+        ModelVariant::Phonon => {
+            if settings.phonon_voice == DEFAULT_PHONON_VOICE {
+                "Default".to_string()
+            } else {
+                crate::phonon::find_voice(&settings.phonon_voice)
+                    .map(|v| v.name.to_string())
+                    .unwrap_or_else(|| settings.phonon_voice.clone())
+            }
+        }
+        ModelVariant::Zonos => ZONOS_VOICES
+            .iter()
+            .find(|v| v.id == settings.zonos_voice)
+            .map(|v| v.label.split(" (").next().unwrap_or(v.label).to_string())
+            .unwrap_or_else(|| settings.zonos_voice.clone()),
+    }
+}
+
+/// Dynamic title of `Settings → English (…)`.
+fn english_menu_title(model: ModelVariant, voice_name: &str) -> String {
+    format!(
+        "English ({} · {voice_name})",
+        english_model_short_name(model)
+    )
+}
+
+/// Dynamic title of `Settings → Persian (…)`.
+fn persian_menu_title(voice: PersianVoice) -> String {
+    match voice {
+        PersianVoice::TinyAva => "Persian (Tiny Ava · Parisa)".to_string(),
+        PersianVoice::PocketV2 => "Persian (Pocket v2)".to_string(),
+        PersianVoice::Pocket => "Persian (Pocket v1)".to_string(),
+        piper => format!("Persian (Piper · {})", piper.short_label()),
+    }
+}
+
+/// Label and enabled state for `Settings → Persian → Voice`.
+/// Piper has 5 selectable voices; the other models each ship a single built-in
+/// voice, so the row displays it clearly without opening an empty/single menu.
+fn persian_voice_menu_state(voice: PersianVoice) -> (&'static str, bool) {
+    match PersianModel::from_voice(voice) {
+        PersianModel::TinyAva => ("Voice: Parisa (built-in)", false),
+        PersianModel::PocketV2 | PersianModel::PocketV1 => ("Voice: Default (built-in)", false),
+        PersianModel::Piper => ("Voice (Piper)", true),
+    }
+}
+
 /// Status line at the top of Settings → HTTP Server.
 fn http_server_status_label(running: Option<(&str, bool)>, configured_listen: &str) -> String {
     match running {
@@ -3086,15 +3308,15 @@ fn http_server_toggle_label(running: bool) -> &'static str {
 /// Top-level titles of the `Settings` submenu in display order (`None` =
 /// separator), mirroring the append order in `create_tray`. The built menu
 /// can't be inspected in tests, so the test below pins this list against the
-/// owner-approved layout instead.
+/// layout instead.
 #[cfg(test)]
 fn settings_menu_order() -> [Option<&'static str>; 17] {
     [
-        Some("Voice Model"),
-        Some("English Voice"),
-        Some("Persian Voice"),
-        Some("Pause Length"),
+        Some("English"),
+        Some("Persian"),
+        None,
         Some("Reading Speed"),
+        Some("Pause Length"),
         Some("Speaker Wake-Up"),
         None,
         Some("Launch at Login"),
@@ -3232,15 +3454,87 @@ mod tests {
     }
 
     #[test]
-    fn settings_menu_lists_model_and_voices_first_in_owner_order() {
+    fn language_model_and_voice_menu_labels_match_active_selection() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            english_menu_title(
+                ModelVariant::Fast,
+                &english_active_voice_name(&settings, ModelVariant::Fast)
+            ),
+            "English (Kokoro Fast · Heart)"
+        );
+        assert_eq!(
+            english_voice_menu_title(ModelVariant::Fast),
+            "Voice (Kokoro)"
+        );
+        assert_eq!(
+            english_voice_menu_title(ModelVariant::Small),
+            "Voice (Kokoro)"
+        );
+        assert_eq!(
+            english_voice_menu_title(ModelVariant::Paradee),
+            "Voice (Paradee)"
+        );
+        assert_eq!(
+            english_voice_menu_title(ModelVariant::Phonon),
+            "Voice (Phonon)"
+        );
+        assert_eq!(
+            english_voice_menu_title(ModelVariant::Zonos),
+            "Voice (Zonos)"
+        );
+        assert_eq!(
+            english_menu_title(
+                ModelVariant::Zonos,
+                &english_active_voice_name(&settings, ModelVariant::Zonos)
+            ),
+            "English (Zonos · Savannah)"
+        );
+        settings.phonon_voice = "NbpkqMVS3CJeq2j8".into();
+        assert_eq!(
+            english_menu_title(
+                ModelVariant::Phonon,
+                &english_active_voice_name(&settings, ModelVariant::Phonon)
+            ),
+            "English (Phonon · Zoey)"
+        );
+
+        assert_eq!(
+            persian_menu_title(PersianVoice::TinyAva),
+            "Persian (Tiny Ava · Parisa)"
+        );
+        assert_eq!(
+            persian_voice_menu_state(PersianVoice::TinyAva),
+            ("Voice: Parisa (built-in)", false)
+        );
+        assert_eq!(
+            persian_menu_title(PersianVoice::PocketV2),
+            "Persian (Pocket v2)"
+        );
+        assert_eq!(
+            persian_voice_menu_state(PersianVoice::PocketV2),
+            ("Voice: Default (built-in)", false)
+        );
+        assert_eq!(
+            persian_menu_title(PersianVoice::RezaIbrahim),
+            "Persian (Piper · Reza Ibrahim)"
+        );
+        assert_eq!(
+            persian_voice_menu_state(PersianVoice::RezaIbrahim),
+            ("Voice (Piper)", true)
+        );
+    }
+
+    #[test]
+    fn settings_menu_groups_by_language_then_playback_and_app() {
         assert_eq!(
             settings_menu_order(),
             [
-                Some("Voice Model"),
-                Some("English Voice"),
-                Some("Persian Voice"),
-                Some("Pause Length"),
+                Some("English"),
+                Some("Persian"),
+                None,
                 Some("Reading Speed"),
+                Some("Pause Length"),
                 Some("Speaker Wake-Up"),
                 None,
                 Some("Launch at Login"),
