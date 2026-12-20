@@ -270,9 +270,19 @@ fn numbers_to_words(text: &str) -> String {
 /// ZWNJ, spaces, and the kept punctuation.
 #[must_use]
 pub fn normalize(text: &str) -> String {
+    fold(text, false)
+}
+
+/// Normalise spoken text, retaining user-specified Persian short vowels.
+pub fn marked(text: &str) -> String {
+    fold(text, true)
+}
+
+fn fold(text: &str, keep_marks: bool) -> String {
+    let keep = |c| keep_marks && matches!(c, 'َ' | 'ِ' | 'ُ' | 'ّ' | 'ْ');
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if is_invisible(c) || is_diacritic(c) {
+        if is_invisible(c) || (is_diacritic(c) && !keep(c)) {
             continue;
         }
         let Some(c) = fold_char(c) else { continue };
@@ -293,7 +303,7 @@ pub fn normalize(text: &str) -> String {
     // being glued onto its neighbours.
     let mut filtered = String::with_capacity(folded.len());
     for c in folded.chars() {
-        filtered.push(if is_allowed(c) { c } else { ' ' });
+        filtered.push(if is_allowed(c) || keep(c) { c } else { ' ' });
     }
     // ZWNJ only means something between two letters.
     let mut collapsed = String::new();
@@ -366,6 +376,9 @@ pub fn normalize(text: &str) -> String {
             }
             result.push(' ');
         } else {
+            if keep_marks && last_punct.is_some() && !result.ends_with(' ') {
+                result.push(' ');
+            }
             last_punct = None;
             result.push(c);
         }

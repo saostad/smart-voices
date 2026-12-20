@@ -93,6 +93,8 @@ pub struct Speak {
     model: Option<String>,
     normalize_text: Option<bool>,
     respell_names: Option<bool>,
+    persian_profile: Option<String>,
+    persian_artist: Option<String>,
     date_order: Option<crate::normalize::DateOrder>,
     /// Pause length multiplier (the tray's Pause Length), 0.01 to 10.
     silence_scale: Option<f32>,
@@ -288,33 +290,49 @@ impl Synthesizer for Native {
                 Lang::Persian => settings.persian_voice.id().to_owned(),
             });
         }
-        let audio = crate::export::render_chunks(
-            &chunks,
-            &settings,
-            &dictionary,
-            None,
-            |lang, text, voice, speed| {
-                let (slot, id) = match lang {
-                    Lang::English => (&mut self.english, settings.model.dir_name()),
-                    Lang::Persian => (&mut self.persian, settings.persian_voice.dir_name()),
-                };
-                if slot.is_none() {
-                    *slot = Some(match lang {
-                        Lang::English => {
-                            crate::player::load_english_engine(&self.root, settings.model)?
+        let readings = if languages.contains("fa") {
+            crate::persian::Dictionary::load(
+                &self.settings_path.with_file_name(crate::persian::FILE),
+            )
+            .map_err(|msg| ApiError::new(503, Some(6), "persian_invalid", msg))?
+        } else {
+            Default::default()
+        };
+        let audio = crate::persian::with_request(
+            readings,
+            request.persian_profile.as_deref().unwrap_or_default(),
+            request.persian_artist.as_deref().unwrap_or_default(),
+            || {
+                crate::export::render_chunks(
+                    &chunks,
+                    &settings,
+                    &dictionary,
+                    None,
+                    |lang, text, voice, speed| {
+                        let (slot, id) = match lang {
+                            Lang::English => (&mut self.english, settings.model.dir_name()),
+                            Lang::Persian => (&mut self.persian, settings.persian_voice.dir_name()),
+                        };
+                        if slot.is_none() {
+                            *slot = Some(match lang {
+                                Lang::English => {
+                                    crate::player::load_english_engine(&self.root, settings.model)?
+                                }
+                                Lang::Persian => crate::player::load_persian_engine(
+                                    &self.root,
+                                    settings.persian_voice,
+                                )?,
+                            });
+                            self.loaded
+                                .lock()
+                                .expect("loaded lock")
+                                .insert(format!("{}:{id}", self.worker));
                         }
-                        Lang::Persian => {
-                            crate::player::load_persian_engine(&self.root, settings.persian_voice)?
-                        }
-                    });
-                    self.loaded
-                        .lock()
-                        .expect("loaded lock")
-                        .insert(format!("{}:{id}", self.worker));
-                }
-                slot.as_mut()
-                    .ok_or("engine not initialized")?
-                    .synthesize(text, voice, speed)
+                        slot.as_mut()
+                            .ok_or("engine not initialized")?
+                            .synthesize(text, voice, speed)
+                    },
+                )
             },
         )
         .map_err(|e| ApiError::internal("synthesis", &e))?;
@@ -561,6 +579,8 @@ const CONTROL_ROUTES: &[(&str, &[&str])] = &[
     ("/v1/playback/jump", &["POST"]),
     ("/v1/settings", &["GET", "PATCH"]),
     ("/v1/pronunciations", &["GET", "PUT", "DELETE"]),
+    ("/v1/persian", &["GET", "PUT"]),
+    ("/v1/persian/revision", &["GET"]),
     ("/v1/autostart", &["GET", "PUT"]),
     ("/v1/downloads", &["GET", "POST"]),
     ("/v1/panel", &["POST"]),
@@ -792,6 +812,40 @@ fn control_reply(
         }
         ("GET", "/v1/settings") => settings_reply(ctx, &[]),
         ("PATCH", "/v1/settings") => patch_settings(ctx, &body),
+        ("GET", "/v1/persian" | "/v1/persian/revision") | ("PUT", "/v1/persian") => {
+            let file = ctx.settings_path.with_file_name(crate::persian::FILE);
+            if method == "PUT" {
+                if !body["entry"].is_array() {
+                    return Err(ApiError::bad(
+                        "Send a list of Persian pronunciations in entry",
+                    ));
+                }
+                let dict: crate::persian::Dictionary = serde_json::from_value(body)
+                    .map_err(|_| ApiError::bad("Check Persian pronunciation fields"))?;
+                dict.validate().map_err(|e| ApiError::bad(&e))?;
+                dict.save(&file)
+                    .map_err(|msg| ApiError::new(500, Some(6), "persian_save", msg))?;
+            }
+            let dict = crate::persian::Dictionary::load(&file)
+                .map_err(|msg| ApiError::new(503, Some(6), "persian_invalid", msg))?;
+            let replacements = crate::cli::pronunciations(
+                &file.with_file_name("pronunciations.toml"),
+            )
+            .map_err(|_| {
+                ApiError::new(
+                    503,
+                    Some(6),
+                    "pronunciations_invalid",
+                    "Check pronunciations.toml.",
+                )
+            })?;
+            let revision = dict.revision(json!(replacements.entries()).to_string().as_bytes());
+            let mut result = json!({"model":crate::persian::version(),"revision":revision});
+            if path == "/v1/persian" {
+                result["entry"] = json!(dict.entry);
+            }
+            Ok(Reply::json(200, result))
+        }
         ("GET", "/v1/pronunciations") => pronunciation_entries(ctx),
         ("PUT", "/v1/pronunciations") => {
             let path = crate::cli::pronunciation_path(&ctx.settings_path)
@@ -1786,6 +1840,29 @@ mod tests {
         let get = fixture.request("GET", "/v1/settings", "");
         assert!(get.contains(r#""speed":1.5"#), "{get}");
     }
+    #[test]
+    fn persian_dictionary_writes_are_validated_and_persisted() {
+        let fixture = ControlFixture::new("persian_dictionary", None);
+        let before = fixture.request("GET", "/v1/persian/revision", "");
+        let written = fixture.request(
+            "PUT",
+            "/v1/persian",
+            r#"{"entry":[{"written":"ابی","phones":"?ebi","profile":"radio"}]}"#,
+        );
+        assert!(written.contains("?ebi"), "{written}");
+        assert_ne!(before, fixture.request("GET", "/v1/persian/revision", ""));
+        assert!(
+            fixture
+                .request(
+                    "PUT",
+                    "/v1/persian",
+                    r#"{"entry":[{"written":"سیاوش قمیشی","phones":"wrong"}]}"#
+                )
+                .contains("400")
+        );
+        assert!(fixture.request("GET", "/v1/persian", "").contains("?ebi"));
+    }
+
     #[test]
     fn pronunciations_can_be_listed_replaced_and_reset() {
         let fixture = ControlFixture::new("pronunciations", None);

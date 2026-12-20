@@ -1,0 +1,46 @@
+---
+language: fa
+tags:
+- g2p
+- persian
+- homograph-disambiguation
+datasets:
+- MahtaFetrat/HomoRich-G2P-Persian
+---
+
+# Dorna G2P 1
+
+A Persian homograph classifier for [Smart Voices](https://github.com/saostad/smart-voices).
+It chooses phonemes for 286 ambiguous spellings in context. A base grapheme-to-phoneme engine still supplies ordinary words and low-confidence readings. Use Pocket v2 or Tiny Ava to synthesize speech. The acoustic model stays separate.
+
+## Training and evaluation
+
+The [HomoRich dataset](https://huggingface.co/datasets/MahtaFetrat/HomoRich-G2P-Persian) is used with its recommended train and test split. See config.json for the pinned revision, SHA-256 digests and hyperparameters. The trainer keeps a target only when it occurs once, removes duplicate train sentences and excludes tokenized test sentences from training. There were 357,377 retained source sentences plus 24 weighted examples covering colloquial speech, singers and ambiguous terms. A per-spelling naive Bayes classifier scores nearby words, immediate neighbours and sentence boundaries.
+
+Of 93,595 eligible deduplicated test cases, 93,570 had a model entry. Choosing the most frequent training reading got 53,510 correct. The contextual classifier got 87,342 correct (93.34%). At the deployment margin, it handled 69,030 cases with 68,239 correct (98.85%). Accuracy describes reading selection on these targets only. The other cases go to the existing G2P engine. No acoustic quality or speaker similarity was measured. The artist and phrase dictionaries are curated starting points and may need regional or personal adjustments.
+
+## Reproduce
+
+Run with Python 3.11 or newer in this folder.
+
+```sh
+python3 train.py --data /tmp/homorich --output /tmp/context.json
+```
+
+In the Smart Voices source tree, the model file is assets/persian/context.json. Rebuild the app to embed a new model. The Rust implementation in src/persian.rs scores the learned weights and resolves user corrections, artist metadata, phrases and explicit short vowels. The TSV files use one reading per word in Pocket v2 notation. An optional trailing 1 indicates an ezafe. Run the persian_phones example with tab-separated artist and sentence on standard input for a silent trace.
+
+## Personal corrections
+
+In Smart Voices open Settings → Persian Pronunciations and add a block below the commented examples. Save the file. The next reading uses it. Omit profile to apply a rule everywhere. The ordinary Edit Pronunciations file also accepts Persian spelling with vowel marks.
+
+```toml
+[[entry]]
+written = "ابی"
+phones = "?ebi"
+profile = "radio"
+example = "این آهنگ با صدای ابی است"
+```
+
+The control API exposes GET and PUT /v1/persian with an entry array, and GET /v1/persian/revision. PUT replaces the whole list after validation. Speech requests can supply persianProfile and persianArtist. The local radio regenerates Persian clips when the revision changes. Invalid edits must be fixed before Persian synthesis resumes.
+
+Corrections remain local. To train privately, append `--corrections /path/to/persian-pronunciations.toml`. Use a sentence containing the target once. The trainer treats opted-in examples across profiles as global evidence. Only words with enough examples of competing readings produce classifier entries. Exact dictionary rules work independently. Keep privately trained weights local since context features contain individual words.

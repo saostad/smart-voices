@@ -11,16 +11,13 @@ use std::path::Path;
 use ort::session::{Session, SessionInputValue, SessionInputs};
 
 use crate::engine::{EngineError, PersianVoice};
-use crate::latin_fa::phoneme_overrides;
+
 use crate::pocket::audio::{RawPiece, finish_speech_gentle};
 use crate::pocket::g2p::G2p;
 use crate::pocket::normalize_fa::is_persian_letter;
 use crate::pocket::runtime::{extract_f32, ort_environment, tensor_f32, tensor_i64, thread_count};
 use crate::pocket::text::{PieceEnd, classify_piece_end};
-use crate::pocket::text_v2::{
-    align_words, apply_overrides, clean_sentence_for_g2p, dedupe_repeats, fa_words, g2p_windows,
-    normalize_for_model, split_clauses, split_sentences, translate_phonemes,
-};
+use crate::pocket::text_v2::{clean_sentence_for_g2p, g2p_windows, split_clauses, split_sentences};
 
 pub const SAMPLE_RATE: u32 = 24_000;
 const MAX_TOKENS: usize = 512;
@@ -741,46 +738,6 @@ impl TinyAvaEngine {
         SAMPLE_RATE as i32
     }
 
-    fn pronounce_unaligned_window(
-        &mut self,
-        window: &str,
-        items: &mut Vec<TokenItem>,
-        stress_state: &mut StressState,
-    ) -> Result<(), EngineError> {
-        for (is_punct, piece) in split_punct_chunks(window) {
-            if is_punct {
-                if let Some(id) = piece.chars().next().and_then(punct_id) {
-                    stress_state.on_punct();
-                    items.push(TokenItem::Punct(id));
-                }
-                continue;
-            }
-            let clean = clean_sentence_for_g2p(&piece);
-            if clean.trim().is_empty() {
-                continue;
-            }
-            let phonemes = self.g2p.phonemise(&clean)?;
-            let translated = translate_phonemes(&phonemes);
-            let fa = fa_words(&piece);
-            let window_ph: Vec<String> =
-                translated.split_whitespace().map(str::to_string).collect();
-            let window_ph = dedupe_repeats(&fa, window_ph);
-            let final_ph = if let Some(counts) = align_words(&fa, &window_ph) {
-                let lookup = |word: &str| phoneme_overrides().get(word).cloned();
-                apply_overrides(&fa, &window_ph, &counts, &lookup).0
-            } else {
-                window_ph
-            };
-            for word in final_ph {
-                let phones = ge2pe_word_to_ipa_in_context(&word, stress_state);
-                if !phones.is_empty() {
-                    items.push(TokenItem::Word(phones));
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn pronouncable_items(&mut self, text: &str) -> Result<Vec<TokenItem>, EngineError> {
         let with_mark = ensure_terminal_mark(text);
         let mut items = Vec::new();
@@ -796,24 +753,13 @@ impl TinyAvaEngine {
                 }
                 continue;
             }
-            let phonemes = self.g2p.phonemise(&clean)?;
-            let translated = translate_phonemes(&phonemes);
-            let fa = fa_words(&window);
-            let window_ph: Vec<String> =
-                translated.split_whitespace().map(str::to_string).collect();
-            let window_ph = dedupe_repeats(&fa, window_ph);
-            if let Some(counts) = align_words(&fa, &window_ph) {
-                let lookup = |word: &str| phoneme_overrides().get(word).cloned();
-                let (final_ph, new_counts) = apply_overrides(&fa, &window_ph, &counts, &lookup);
-                items.extend(attach_window_items(
-                    &window,
-                    &final_ph,
-                    &new_counts,
-                    &mut stress_state,
-                ));
-            } else {
-                self.pronounce_unaligned_window(&window, &mut items, &mut stress_state)?;
-            }
+            let (final_ph, new_counts) = crate::persian::pronounce(&mut self.g2p, &window)?;
+            items.extend(attach_window_items(
+                &window,
+                &final_ph,
+                &new_counts,
+                &mut stress_state,
+            ));
         }
         Ok(items)
     }
@@ -871,8 +817,7 @@ impl TinyAvaEngine {
     /// Synthesize `text` at `speed`, returning gently mastered 24 kHz mono audio.
     pub fn synthesize(&mut self, text: &str, speed: f32) -> Result<Vec<f32>, EngineError> {
         let cleaned = text.replace('\0', "");
-        let normalized =
-            normalize_for_model(&cleaned).map_err(|_| EngineError::NoAudio(text.to_string()))?;
+        let normalized = crate::pocket::normalize_fa::marked(&cleaned);
         let sentences = split_sentences(&normalized);
         if sentences.is_empty() {
             return Err(EngineError::NoAudio(text.to_string()));

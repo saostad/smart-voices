@@ -449,6 +449,7 @@ struct App {
     /// opens the output); the Speaker Wake-Up choice applies to it.
     output_device: Option<OutputDevice>,
     edit_pron_item: Option<MenuItem>,
+    edit_fa_item: Option<MenuItem>,
     open_settings_item: Option<MenuItem>,
     change_shortcuts_item: Option<MenuItem>,
     http_server_status_item: Option<MenuItem>,
@@ -668,6 +669,7 @@ impl App {
             wake_up_items: Vec::new(),
             output_device: None,
             edit_pron_item: None,
+            edit_fa_item: None,
             open_settings_item: None,
             change_shortcuts_item: None,
             http_server_status_item: None,
@@ -1144,6 +1146,7 @@ impl App {
             ))
             .map_err(menu_build_error)?;
 
+        let edit_fa_item = MenuItem::new("Persian Pronunciations…", true, None);
         let edit_pron_item = MenuItem::new("Edit Pronunciations…", true, None);
         let open_settings_item = MenuItem::new("Open Settings File…", true, None);
 
@@ -1258,6 +1261,9 @@ impl App {
             .append(&shortcuts_menu)
             .map_err(menu_build_error)?;
         settings_menu
+            .append(&edit_fa_item)
+            .map_err(menu_build_error)?;
+        settings_menu
             .append(&edit_pron_item)
             .map_err(menu_build_error)?;
         settings_menu
@@ -1331,6 +1337,7 @@ impl App {
         self.unload_items = unload_items;
         self.wake_up_device_item = Some(wake_up_device_item);
         self.wake_up_items = wake_up_items;
+        self.edit_fa_item = Some(edit_fa_item);
         self.edit_pron_item = Some(edit_pron_item);
         self.open_settings_item = Some(open_settings_item);
         self.change_shortcuts_item = Some(change_shortcuts_item);
@@ -2385,6 +2392,26 @@ impl App {
             .is_some_and(|item| id == item.id())
         {
             self.open_pronunciations();
+        } else if self
+            .edit_fa_item
+            .as_ref()
+            .is_some_and(|item| id == item.id())
+        {
+            if let Some(path) = self
+                .settings_path
+                .as_ref()
+                .map(|p| p.with_file_name(crate::persian::FILE))
+            {
+                if !path.exists()
+                    && let Err(msg) = crate::persian::Dictionary::default().save(&path)
+                {
+                    self.show_error(&msg);
+                    return;
+                }
+                self.open_in_editor(&path);
+            } else {
+                self.show_error("Cannot locate the settings folder.");
+            }
         } else if self
             .open_settings_item
             .as_ref()

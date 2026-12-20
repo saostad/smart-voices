@@ -1,0 +1,527 @@
+//! Persian G2P shared by Pocket v2 and Tiny Ava. Keep the word spelling and
+//! its vowel hints separate from the plain input expected by GE2PE.
+use crate::engine::EngineError;
+use crate::pocket::g2p::G2p;
+use crate::pocket::normalize_fa::{is_persian_letter, normalize};
+use crate::pocket::text_v2::{
+    align_words, apply_overrides, clean_sentence_for_g2p, dedupe_repeats, fa_words,
+    translate_phonemes,
+};
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::LazyLock;
+
+pub const FILE: &str = "persian-pronunciations.toml";
+const TEMPLATE: &str = r#"# Exact readings for Pocket v2 and Tiny Ava. One phone group per word.
+# Optional profile limits an entry to requests from one app. Leave it out for all apps.
+# Optional example is kept locally for training.
+# [[entry]]
+# written = "ابی"
+# phones = "?ebi"
+# profile = "radio"
+# example = "با صدای ابی"
+# [[entry]]
+# written = "سیاوش قمیشی"
+# phones = "siyAvoSe1 qomeySi"
+"#;
+#[derive(Deserialize)]
+struct Model {
+    version: String,
+    radius: usize,
+    min_margin: f64,
+    words: HashMap<String, Word>,
+}
+#[derive(Deserialize)]
+struct Word {
+    labels: Vec<String>,
+    prior: Vec<f64>,
+    features: HashMap<String, Vec<f64>>,
+}
+static MODEL: LazyLock<Model> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../assets/persian/context.json"))
+        .expect("validated Persian context model")
+});
+
+pub fn version() -> &'static str {
+    &MODEL.version
+}
+
+fn predict(words: &[&str], i: usize) -> Option<String> {
+    let entry = MODEL.words.get(words[i])?;
+    let mut features = BTreeSet::new();
+    let lo = i.saturating_sub(MODEL.radius);
+    let hi = words.len().min(i + MODEL.radius + 1);
+    for (j, w) in words.iter().enumerate().take(hi).skip(lo) {
+        if j == i {
+            continue;
+        }
+        features.insert(format!("*{w}"));
+        if i.abs_diff(j) == 1 {
+            features.insert(format!("{}{w}", if j < i { '<' } else { '>' }));
+        }
+    }
+    if i == 0 {
+        features.insert("^".into());
+    }
+    if i + 1 == words.len() {
+        features.insert("$".into());
+    }
+    let mut scores = entry.prior.clone();
+    for f in features {
+        if let Some(weights) = entry.features.get(&f) {
+            for (a, b) in scores.iter_mut().zip(weights) {
+                *a += b;
+            }
+        }
+    }
+    let best = (0..scores.len()).max_by(|&a, &b| scores[a].total_cmp(&scores[b]))?;
+    let second = scores
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| *j != best)
+        .map(|(_, x)| *x)
+        .fold(f64::NEG_INFINITY, f64::max);
+    (scores[best] - second >= MODEL.min_margin).then(|| entry.labels[best].clone())
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dictionary {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry: Vec<Entry>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    written: String,
+    phones: String,
+    #[serde(default)]
+    profile: String,
+    #[serde(default)]
+    example: String,
+}
+impl Dictionary {
+    pub fn validate(&self) -> Result<(), String> {
+        let mut keys = BTreeSet::new();
+        for (i, e) in self.entry.iter().enumerate() {
+            let k = normalize(&e.written);
+            if k.is_empty()
+                || k != e.written
+                || !k
+                    .chars()
+                    .all(|c| is_persian_letter(c) || c == ' ' || c == '\u{200c}')
+                || k.split_whitespace().count() != e.phones.split_whitespace().count()
+                || !e.phones.split_whitespace().all(|p| {
+                    let stem = p.strip_suffix('1').unwrap_or(p);
+                    !stem.is_empty()
+                        && stem
+                            .chars()
+                            .all(|c| "aAeoiubptjsCxdrz;Sftqkglmnvhy?Z".contains(c))
+                        && (!p.ends_with('1') || stem.ends_with('e'))
+                })
+                || !keys.insert((&e.profile, k))
+            {
+                return Err(format!(
+                    "Check Persian entry {}: use distinct unmarked words and one valid phone group per word.",
+                    i + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(x) => x,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => {
+                eprintln!("error: Persian dictionary read failed ({:?})", e.kind());
+                return Err("Cannot read the Persian dictionary. Check its permissions.".into());
+            }
+        };
+        let parsed: Self = toml::from_str(&raw).map_err(|_| {
+            eprintln!("error: invalid Persian dictionary TOML");
+            "Fix the syntax in persian-pronunciations.toml."
+        })?;
+        parsed
+            .validate()
+            .inspect_err(|_| eprintln!("error: invalid Persian dictionary entry"))?;
+        Ok(parsed)
+    }
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        static SAVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = SAVE
+            .lock()
+            .map_err(|_| "Restart Smart Voices to edit pronunciations.")?;
+        self.validate()?;
+        let raw = toml::to_string(self).map_err(|_| "Cannot encode Persian pronunciations.")?;
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, format!("{TEMPLATE}\n{raw}"))
+            .and_then(|()| std::fs::rename(&tmp, path))
+            .map_err(|e| {
+                eprintln!("error: saving Persian dictionary failed ({:?})", e.kind());
+                "Cannot save the Persian dictionary. Check the settings folder.".into()
+            })
+    }
+    pub fn revision(&self, replacements: &[u8]) -> String {
+        let mut h = ring::digest::Context::new(&ring::digest::SHA256);
+        h.update(include_bytes!("../assets/persian/context.json"));
+        h.update(replacements);
+        h.update(include_bytes!("../assets/persian/artists.tsv"));
+        h.update(include_bytes!("../assets/persian/phrases.tsv"));
+        h.update(include_bytes!("../assets/persian/marked.tsv"));
+        for e in &self.entry {
+            for s in [&e.written, &e.phones, &e.profile] {
+                h.update(s.as_bytes());
+                h.update(&[0]);
+            }
+        }
+        h.finish()
+            .as_ref()
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    }
+}
+#[derive(Default)]
+struct Request {
+    profile: String,
+    artist: String,
+    dict: Dictionary,
+}
+thread_local! {
+    static REQUEST:RefCell<Option<Request>>=const {RefCell::new(None)};
+}
+pub fn with_request<T>(dict: Dictionary, profile: &str, artist: &str, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Request>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            REQUEST.with(|s| *s.borrow_mut() = self.0.take());
+        }
+    }
+    let _reset = Reset(REQUEST.with(|s| {
+        s.replace(Some(Request {
+            dict,
+            profile: profile.into(),
+            artist: normalize(artist),
+        }))
+    }));
+    f()
+}
+
+type Lexicon = Vec<(&'static str, &'static str)>;
+fn lexicon(tsv: &'static str) -> Lexicon {
+    let mut pairs: Vec<_> = tsv
+        .lines()
+        .map(|l| l.split_once('\t').expect("two columns"))
+        .collect();
+    pairs.sort_by_key(|(k, _)| std::cmp::Reverse(k.split_whitespace().count()));
+    pairs
+}
+static ARTISTS: LazyLock<Lexicon> =
+    LazyLock::new(|| lexicon(include_str!("../assets/persian/artists.tsv")));
+static PHRASES: LazyLock<Lexicon> =
+    LazyLock::new(|| lexicon(include_str!("../assets/persian/phrases.tsv")));
+static MARKED: LazyLock<Lexicon> =
+    LazyLock::new(|| lexicon(include_str!("../assets/persian/marked.tsv")));
+
+fn matches(words: &[&str], key: &str) -> bool {
+    let mut iter = words.iter();
+    key.split_whitespace()
+        .all(|part| iter.next() == Some(&part))
+}
+fn hints(req: &Request, words: &[&str]) -> Vec<Option<String>> {
+    let mut result = vec![None; words.len()];
+    let artist: Vec<_> = req.artist.split_whitespace().collect();
+    let mut i = 0;
+    while i < words.len() {
+        let tail = &words[i..];
+        let singer = ARTISTS
+            .iter()
+            .find(|(k, _)| {
+                !artist.is_empty()
+                    && matches(tail, k)
+                    && (0..artist.len()).any(|p| matches(&artist[p..], k))
+            })
+            .map(|(_, p)| *p);
+        let common = PHRASES
+            .iter()
+            .find(|(k, _)| matches(tail, k))
+            .map(|(_, p)| *p);
+        if let Some(p) = singer.or(common) {
+            for ph in p.split_whitespace() {
+                result[i] = Some(ph.to_owned());
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    // Even the second word of a stock phrase can have a personal correction.
+    let mut i = 0;
+    while i < words.len() {
+        let tail = &words[i..];
+        let custom = req
+            .dict
+            .entry
+            .iter()
+            .filter(|e| {
+                (e.profile.is_empty() || e.profile == req.profile) && matches(tail, &e.written)
+            })
+            .max_by_key(|e| (e.written.split_whitespace().count(), !e.profile.is_empty()))
+            .map(|e| e.phones.as_str());
+        if let Some(p) = custom {
+            for ph in p.split_whitespace() {
+                result[i] = Some(ph.to_owned());
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    result
+}
+
+fn diacritic(c: char) -> bool {
+    matches!(c, 'َ' | 'ِ' | 'ُ' | 'ّ' | 'ْ')
+}
+fn basic(w: &str) -> String {
+    w.chars().filter(|c| !diacritic(*c)).collect()
+}
+fn bind(mut p: String) -> String {
+    if !p.ends_with('1') {
+        p.push_str(if p.ends_with(['a', 'A', 'e', 'o', 'u', 'i']) {
+            "ye1"
+        } else {
+            "e1"
+        });
+    }
+    p
+}
+fn vowel_hint(word: &str, base: &str) -> String {
+    let ezafe = word.ends_with('ِ') || base.ends_with('1');
+    let raw = word.strip_suffix('ِ').unwrap_or(word);
+    let result = if let Some((_, p)) = MARKED.iter().find(|(w, _)| *w == raw) {
+        p.to_string()
+    } else {
+        let stem = base
+            .strip_suffix("ye1")
+            .or_else(|| base.strip_suffix("e1"))
+            .unwrap_or(base);
+        let mut chars: Vec<_> = stem.chars().collect();
+        let mut pos = 0;
+        let mut aligned = false;
+        for c in raw.chars() {
+            if diacritic(c) {
+                if !aligned {
+                    continue;
+                }
+                if c == 'ّ' {
+                    if pos > 0 && chars.get(pos) != chars.get(pos - 1) {
+                        chars.insert(pos, chars[pos - 1]);
+                        pos += 1;
+                    }
+                    continue;
+                }
+                if chars.get(pos).is_some_and(|a| "aAoe".contains(*a)) {
+                    chars.remove(pos);
+                }
+                if c != 'ْ' {
+                    chars.insert(
+                        pos,
+                        match c {
+                            'َ' => 'a',
+                            'ِ' => 'e',
+                            _ => 'o',
+                        },
+                    );
+                }
+            } else {
+                let phones = match c {
+                    'ا' => "?A",
+                    'آ' => "A",
+                    'ب' => "b",
+                    'پ' => "p",
+                    'ت' | 'ط' => "t",
+                    'ث' | 'س' | 'ص' => "s",
+                    'ج' => "j",
+                    'چ' => "C",
+                    'ح' | 'ه' => "h",
+                    'خ' => "x",
+                    'د' => "d",
+                    'ر' => "r",
+                    'ذ' | 'ز' | 'ض' | 'ظ' => "z",
+                    'ژ' => ";Z",
+                    'ش' => "S",
+                    'ع' | 'ئ' => "?",
+                    'غ' | 'ق' => "q",
+                    'ف' => "f",
+                    'ک' => "k",
+                    'گ' => "g",
+                    'ل' => "l",
+                    'م' => "m",
+                    'ن' => "n",
+                    'و' => "vuo",
+                    'ی' => "yi",
+                    _ => "",
+                };
+                let at = chars[pos..].iter().position(|a| phones.contains(*a));
+                aligned = at.is_some();
+                if let Some(offset) = at {
+                    pos += offset + 1;
+                }
+            }
+        }
+        chars.into_iter().collect()
+    };
+    if ezafe { bind(result) } else { result }
+}
+
+fn aligned(g: &mut G2p, s: &str) -> Result<(Vec<String>, Vec<usize>), EngineError> {
+    let plain = basic(s);
+    let fa = fa_words(&plain);
+    if fa.is_empty() {
+        return Ok((vec![], vec![]));
+    }
+    let clean = clean_sentence_for_g2p(&plain);
+    let text = translate_phonemes(&g.phonemise(&clean)?);
+    let ph = dedupe_repeats(&fa, text.split_whitespace().map(str::to_owned).collect());
+    if let Some(counts) = align_words(&fa, &ph) {
+        return Ok(apply_overrides(&fa, &ph, &counts, &|word| {
+            crate::latin_fa::phoneme_overrides().get(word).cloned()
+        }));
+    }
+    // A suffix written with a space may own no separate phones. Isolate
+    // that span, so it cannot shift a later singer's pronunciation.
+    if fa.len() == 1 {
+        if ph.is_empty() {
+            return Err(EngineError::NoAudio("Persian word".into()));
+        }
+        return Ok((vec![ph.join("")], vec![1]));
+    }
+    let cut = fa
+        .iter()
+        .position(|w| w.ends_with('،'))
+        .map(|n| n + 1)
+        .filter(|&n| n < fa.len())
+        .unwrap_or(fa.len() / 2);
+    let (mut a, mut ca) = aligned(g, &fa[..cut].join(" "))?;
+    let (b, cb) = aligned(g, &fa[cut..].join(" "))?;
+    a.extend(b);
+    ca.extend(cb);
+    Ok((a, ca))
+}
+
+pub fn pronounce(g: &mut G2p, window: &str) -> Result<(Vec<String>, Vec<usize>), EngineError> {
+    let marked: Vec<_> = fa_words(window)
+        .into_iter()
+        .map(|w| w.trim_matches(|c| !is_persian_letter(c) && !diacritic(c)))
+        .collect();
+    let clean: Vec<_> = marked.iter().map(|w| basic(w)).collect();
+    let words: Vec<_> = clean.iter().map(String::as_str).collect();
+    let fixed = REQUEST.with(|req| -> Result<_, EngineError> {
+        if let Some(r) = req.borrow().as_ref() {
+            return Ok(hints(r, &words));
+        }
+        let path = crate::settings::settings_path()
+            .ok_or_else(|| EngineError::PocketData("Cannot locate the settings folder.".into()))?
+            .with_file_name(FILE);
+        let dict = Dictionary::load(&path).map_err(EngineError::PocketData)?;
+        Ok(hints(
+            &Request {
+                dict,
+                ..Default::default()
+            },
+            &words,
+        ))
+    })?;
+    let (ph, counts) = aligned(g, window)?;
+    if counts.len() != words.len() || counts.iter().sum::<usize>() != ph.len() {
+        eprintln!("error: Persian G2P returned incompatible word boundaries");
+        return Err(EngineError::PocketData(
+            "Cannot align this Persian sentence. Check its spacing.".into(),
+        ));
+    }
+    let mut out = Vec::new();
+    let mut sizes = Vec::new();
+    let mut at = 0;
+    for (i, &n) in counts.iter().enumerate() {
+        let group = &ph[at..at + n];
+        at += n;
+        let prediction = fixed[i].clone().or_else(|| {
+            predict(&words, i).map(|p| {
+                if group.last().is_some_and(|q| q.ends_with('1')) {
+                    bind(p)
+                } else {
+                    p
+                }
+            })
+        });
+        if marked[i].chars().any(diacritic) {
+            out.push(vowel_hint(
+                marked[i],
+                &prediction.unwrap_or_else(|| group.join("")),
+            ));
+        } else if let Some(p) = prediction {
+            out.push(p)
+        } else {
+            out.extend_from_slice(group);
+            sizes.push(n);
+            continue;
+        }
+        sizes.push(1);
+    }
+    Ok((out, sizes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pocket::normalize_fa::marked;
+
+    #[test]
+    fn explicit_vowels_win_and_preserve_boundaries() {
+        assert_eq!(
+            marked("گُل،گِل مَرد مُرد کَرَم کِرِم مُعین مُعَیَّن"),
+            "گُل، گِل مَرد مُرد کَرَم کِرِم مُعین مُعَیَّن"
+        );
+        for (word, reading) in MARKED.iter() {
+            assert_eq!(vowel_hint(&marked(word), "xxx"), *reading);
+        }
+        assert_eq!(vowel_hint("گُلِ", "gel"), "gole1");
+        assert_eq!(vowel_hint("دِل", "dal"), "del");
+        assert_eq!(vowel_hint("سَدّ", "sod"), "sadd");
+        assert_eq!(vowel_hint("دَرْس", "doros"), "dars");
+    }
+
+    #[test]
+    fn stock_names_and_user_priorities() {
+        for &(k, p) in ARTISTS.iter().chain(PHRASES.iter()) {
+            assert_eq!(
+                k.split_whitespace().count(),
+                p.split_whitespace().count(),
+                "{k}"
+            );
+            assert_eq!(normalize(k), k);
+        }
+        let mut r = Request::default();
+        assert_eq!(hints(&r, &["معین"]), [None]);
+        r.artist = "معین".into();
+        assert_eq!(hints(&r, &["معین"]), [Some("mo?in".into())]);
+        r.dict = toml::from_str(
+            r#"
+        [[entry]]
+        written="معین"
+        phones="moin"
+        profile="news"
+        "#,
+        )
+        .unwrap();
+        r.dict.validate().unwrap();
+        assert_eq!(hints(&r, &["صدای", "معین"])[1].as_deref(), Some("mo?in"));
+        r.profile = "news".into();
+        assert_eq!(hints(&r, &["صدای", "معین"])[1].as_deref(), Some("moin"));
+        assert!(toml::to_string(&Dictionary::default()).unwrap().is_empty());
+    }
+}

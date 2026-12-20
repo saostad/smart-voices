@@ -16,6 +16,7 @@ pub mod memory;
 pub mod models;
 pub mod normalize;
 mod notification;
+pub mod persian;
 pub mod phonon;
 pub mod pipeline;
 pub mod player;
