@@ -496,6 +496,20 @@ mod tests {
     }
 
     #[test]
+    fn station_keeps_the_long_vowel_in_dorna() {
+        let radio = Request {
+            profile: "radio".into(),
+            ..Default::default()
+        };
+        let intro = hints(&radio, &["اینجا", "رادیو", "دورنا", "است"]);
+        assert_eq!(intro[2].as_deref(), Some("durnA"));
+        assert_eq!(
+            hints(&radio, &["رادیو", "درنا"])[1].as_deref(),
+            Some("dornA")
+        );
+    }
+
+    #[test]
     fn stock_names_and_user_priorities() {
         for &(k, p) in ARTISTS.iter().chain(PHRASES.iter()) {
             assert_eq!(
