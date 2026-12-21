@@ -1003,7 +1003,10 @@ impl Planner {
                 ph_words.extend(ph);
                 counts.extend(ct);
             }
-            let phoneme_clauses = clauses_from_counts(&clauses_fa, &ph_words, &counts);
+            let mut phoneme_clauses = clauses_from_counts(&clauses_fa, &ph_words, &counts);
+            for clause in &mut phoneme_clauses {
+                speech.join_station(clause);
+            }
             if phoneme_clauses.is_empty() {
                 continue;
             }

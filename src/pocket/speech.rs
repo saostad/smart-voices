@@ -120,6 +120,28 @@ impl Profile {
         self.takes.get(word).map(Vec::as_slice)
     }
 
+    /// Pocket v2 reads the station in context. Join after alignment, within
+    /// each clause and before token budgeting, so even a short chunk cannot
+    /// separate the name or trigger the standalone recorded word.
+    pub(super) fn join_station(&self, clause: &mut String) {
+        if !clause.contains("rAdio dornA") {
+            return;
+        }
+        let Some(reading) = self.data.words.get("رادیودورنا") else {
+            return;
+        };
+        let mut words = clause.split_whitespace().peekable();
+        let mut joined = Vec::new();
+        while let Some(word) = words.next() {
+            if word == "rAdio" && words.next_if_eq(&"dornA").is_some() {
+                joined.push(reading.as_str());
+            } else {
+                joined.push(word);
+            }
+        }
+        *clause = joined.join(" ");
+    }
+
     // Split only at whole phone groups, keeping punctuation on the final piece.
     // Mid boundaries use the engine's normal short overlap without a pause.
     pub(super) fn pieces<'a>(&self, text: &'a str, end: PieceEnd) -> Vec<(&'a str, PieceEnd)> {
@@ -183,6 +205,31 @@ mod tests {
             );
             *bad.pointer_mut(path).unwrap() = saved;
         }
+    }
+
+    #[test]
+    fn station_uses_a_single_live_reading_in_each_clause() {
+        let profile = Profile::parse(DATA.to_vec()).unwrap();
+        for (source, expected) in [
+            (
+                "SomA be rAdio dornA guS midin",
+                "SomA be rAdiyodornA guS midin",
+            ),
+            ("?az rAdio dornA", "?az rAdiyodornA"),
+            ("rAdio dornA rAdio dornA", "rAdiyodornA rAdiyodornA"),
+            ("rAdio dornAye na", "rAdio dornAye na"),
+            ("xarAdio dornA", "xarAdio dornA"),
+            ("rAdio", "rAdio"),
+            ("dornA", "dornA"),
+        ] {
+            let mut clause = source.to_owned();
+            profile.join_station(&mut clause);
+            assert_eq!(clause, expected);
+        }
+        assert_eq!(
+            profile.pieces("rAdiyodornA guS midin", PieceEnd::FullStop),
+            [("rAdiyodornA guS midin", PieceEnd::FullStop)]
+        );
     }
 
     #[test]
