@@ -44,6 +44,19 @@ fn median(values: &[f32]) -> Option<f32> {
 }
 
 pub(super) fn settle(samples: &mut [f32], rate: u32, settings: &EndingSettings) {
+    if settings.sentence_fall_semitones == 0.0 {
+        return;
+    }
+    // Use the same pitch tracker on both edges. The first syllable may
+    // legitimately be higher, so only tame outliers above the speaker's range.
+    samples.reverse();
+    shape(samples, rate, settings, true);
+    samples.reverse();
+    shape(samples, rate, settings, false);
+}
+
+fn shape(samples: &mut [f32], rate: u32, settings: &EndingSettings, opening: bool) {
+    let contour = super::speech::cadence();
     let EndingSettings {
         sentence_fall_semitones: fall,
         sentence_fall_ms: ms,
@@ -106,7 +119,17 @@ pub(super) fn settle(samples: &mut [f32], rate: u32, settings: &EndingSettings) 
         return;
     };
     // Period increases as pitch falls. Leave an already resolved ending alone.
-    let target = reference * (fall / 12.0).exp2();
+    // A low overall pitch can still end in a conspicuous upward turn.
+    // Also compare with the immediately preceding syllable, with a cap
+    // relative to the utterance so a pitch-tracker outlier cannot dominate.
+    let target = if opening {
+        reference * (-fall * contour.entrance / 12.0).exp2()
+    } else {
+        let local = median(&periods[first.saturating_sub(span / hop)..first]).unwrap_or(reference);
+        let step = (fall * contour.local_fall / 12.0).exp2();
+        let floor = reference * (fall / 12.0).exp2();
+        floor.max((local * step).min(floor * step))
+    };
     if ending >= target {
         return;
     }
@@ -147,6 +170,8 @@ pub(super) fn settle(samples: &mut [f32], rate: u32, settings: &EndingSettings) 
         let base = p(pos);
         dst += base + (target.min(base * 1.5) - base).max(0.0) * strength;
     }
+    // Ease out the stressed vowel; never truncate a release consonant.
+    let gain = 10.0f32.powf(-fall * contour.release / 20.);
     for (i, sample) in tail[a - hop..b + hop].iter_mut().enumerate() {
         let w = weight[i];
         if w > 0.0 {
@@ -156,7 +181,9 @@ pub(super) fn settle(samples: &mut [f32], rate: u32, settings: &EndingSettings) 
             } else {
                 w.min(1.0)
             };
-            *sample += (sum[i] / w - *sample) * blend;
+            let t = (i.saturating_sub(hop) as f32 / (b - a) as f32).min(1.);
+            let level = 1. + (gain - 1.) * t * t * (3. - 2. * t);
+            *sample += (sum[i] / w * level - *sample) * blend;
         }
     }
 }
@@ -224,6 +251,17 @@ mod tests {
         assert!((145..=170).contains(&dominant_hz(&y[21600..23520])));
         assert!(y.iter().all(|v| v.abs() <= 0.50001));
     }
+    #[test]
+    fn strong_attack_is_softened_without_changing_the_middle() {
+        let mut y = tone(300.);
+        y.reverse();
+        let before = y.clone();
+        settle(&mut y, 24000, &EndingSettings::default());
+        assert_ne!(before[..2400], y[..2400]);
+        assert_eq!(before[9000..15000], y[9000..15000]);
+        assert!(y.iter().all(|v| v.is_finite()));
+    }
+
     #[test]
     fn unvoiced_short_disabled_and_already_falling_endings_stay_intact() {
         let mut settings = EndingSettings::default();

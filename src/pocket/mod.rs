@@ -28,6 +28,7 @@ pub mod normalize_fa;
 pub(crate) mod runtime;
 pub mod sentencepiece;
 pub mod settings;
+pub(crate) mod speech;
 mod studio;
 pub(crate) mod text;
 pub mod text_v2;
@@ -812,11 +813,24 @@ impl PocketEngine {
         };
         let mut pieces = Vec::with_capacity(chunks.len());
         for (chunk, end) in &chunks {
-            let mut audio = self.generate_chunk(chunk, 0, &pocket_settings)?;
-            if *end == PieceEnd::FullStop {
-                intonation::settle(&mut audio, sample_rate, &pocket_settings.ending);
+            let pocket = self.config.is_v2() && sample_rate == 24_000;
+            let parts = if pocket {
+                speech::pieces(chunk, *end)
+            } else {
+                vec![(chunk.as_str(), *end)]
+            };
+            for (part, end) in parts {
+                let audio = if let Some(take) = pocket.then(|| speech::take(part)).flatten() {
+                    take.to_vec()
+                } else {
+                    let mut audio = self.generate_chunk(part, 0, &pocket_settings)?;
+                    if end == PieceEnd::FullStop {
+                        intonation::settle(&mut audio, sample_rate, &pocket_settings.ending);
+                    }
+                    audio
+                };
+                pieces.push(RawPiece { audio, end });
             }
-            pieces.push(RawPiece { audio, end: *end });
         }
         let audio = finish_speech(&pieces, sample_rate, speed, None, Some(&pocket_settings));
         if audio.is_empty() {

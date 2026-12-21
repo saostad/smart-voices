@@ -858,7 +858,7 @@ fn control_reply(
                     .to_string()
                     .as_bytes(),
             );
-            let mut result = json!({"model":crate::persian::version(),"revision":revision});
+            let mut result = json!({"model":crate::persian::version(),"revision":revision,"speechVersion":crate::pocket::speech::version()});
             if path == "/v1/persian" {
                 result["entry"] = json!(dict.entry);
             }

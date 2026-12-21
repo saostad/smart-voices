@@ -178,6 +178,7 @@ impl Dictionary {
         let mut h = ring::digest::Context::new(&ring::digest::SHA256);
         h.update(include_bytes!("../assets/persian/context.json"));
         h.update(replacements);
+        h.update(crate::pocket::speech::DATA);
         h.update(include_bytes!("../assets/persian/artists.tsv"));
         h.update(include_bytes!("../assets/persian/phrases.tsv"));
         h.update(include_bytes!("../assets/persian/marked.tsv"));
@@ -515,13 +516,15 @@ pub(crate) fn pronounce_windows(
             let group = &ph[at..at + n];
             at += n;
             let prediction = fixed[i].clone().or_else(|| {
-                predict(&words, i).map(|p| {
-                    if group.last().is_some_and(|q| q.ends_with('1')) {
-                        bind(p)
-                    } else {
-                        p
-                    }
-                })
+                crate::pocket::speech::reading(words[i])
+                    .or_else(|| predict(&words, i))
+                    .map(|p| {
+                        if group.last().is_some_and(|q| q.ends_with('1')) {
+                            bind(p)
+                        } else {
+                            p
+                        }
+                    })
             });
             if marked[i].chars().any(diacritic) {
                 out.push(vowel_hint(
@@ -564,13 +567,13 @@ mod tests {
     }
 
     #[test]
-    fn station_keeps_the_long_vowel_in_dorna() {
+    fn station_uses_the_approved_short_vowel() {
         let radio = Request {
             profile: "radio".into(),
             ..Default::default()
         };
         let intro = hints(&radio, &["اینجا", "رادیو", "دورنا", "است"]);
-        assert_eq!(intro[2].as_deref(), Some("durnA"));
+        assert_eq!(intro[2].as_deref(), Some("dornA"));
         assert_eq!(
             hints(&radio, &["رادیو", "درنا"])[1].as_deref(),
             Some("dornA")

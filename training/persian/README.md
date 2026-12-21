@@ -44,3 +44,25 @@ example = "این آهنگ با صدای ابی است"
 The control API exposes GET and PUT /v1/persian with an entry array, and GET /v1/persian/revision. PUT replaces the whole list after validation. Speech requests can supply persianProfile and persianArtist. The local radio regenerates Persian clips when the revision changes. Invalid edits must be fixed before Persian synthesis resumes.
 
 Corrections remain local. To train privately, append `--corrections /path/to/persian-pronunciations.toml`. Use a sentence containing the target once. The trainer treats opted-in examples across profiles as global evidence. Only words with enough examples of competing readings produce classifier entries. Exact dictionary rules work independently. Keep privately trained weights local since context features contain individual words.
+
+### Shared speech updates
+
+Edit [speech.json](../../assets/persian/speech.json) for corrections shared with Readly.
+Increase its numeric dotted version on every change. Schema 1 uses unmarked Persian
+word keys and one Pocket phone group per value. A trailing 1 denotes ezafe.
+Personal dictionaries, explicit vowel marks and longer phrases take precedence.
+The public file must contain only approved readings and takes. Private corrections,
+reading text and training examples stay local.
+
+The pocket24k map is keyed by a whole phone group. Each value is a clean,
+base64-encoded mono PCM16 little-endian take at 24 kHz, at most one second.
+Pocket v2 uses it between its normal overlapping chunk boundaries, even offline.
+Other voices use their own speaker. The cadence factors scale the configured
+sentence fall for the previous syllable, final level and opening pitch threshold.
+Setting the fall to zero bypasses both edges.
+
+A Smart Voices build embeds this file. A change advances the Persian revision so
+Dorna Radio refreshes its announcements. Readly checks this public file directly,
+validates it and keeps the last good version on device. Include a current offline
+copy under app/src/main/resources/app/readly/persian when packaging Readly.
+Engine code, the context model and new schemas still require app releases.
