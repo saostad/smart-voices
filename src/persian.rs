@@ -614,6 +614,15 @@ mod tests {
     }
 
     #[test]
+    fn war_keeps_the_linking_vowel_before_its_adjective() {
+        let req = Request::default();
+        let fixed = hints(&req, &["پس", "از", "جنگ", "فرسایشی"]);
+        assert_eq!(fixed[2].as_deref(), Some("jange1"));
+        assert_eq!(fixed[3].as_deref(), Some("farsAyeSi"));
+        assert_eq!(hints(&req, &["جنگ", "شادی"]), [None, None]);
+    }
+
+    #[test]
     fn stock_names_and_user_priorities() {
         for &(k, p) in ARTISTS.iter().chain(PHRASES.iter()) {
             assert_eq!(
