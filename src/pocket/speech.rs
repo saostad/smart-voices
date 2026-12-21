@@ -140,6 +140,10 @@ mod tests {
     use super::*;
     #[test]
     fn bundled_data_matches_the_mobile_contract() {
+        assert!(
+            !DATA.contains(&b'\r'),
+            "bundled data must match the LF-only feed"
+        );
         let profile = Profile::parse(DATA.to_vec()).unwrap();
         assert!(!profile.version().is_empty());
         let mut bad: serde_json::Value = serde_json::from_slice(DATA).unwrap();

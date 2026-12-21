@@ -1,1 +1,4 @@
 *.patch -text
+
+# The desktop build and Readly must compare the same published Persian bytes on every OS.
+assets/persian/* text eol=lf
