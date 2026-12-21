@@ -248,6 +248,48 @@ pub const PERSIAN_VOICES: [PersianVoice; 8] = [
     PersianVoice::GanjiAdabi,
 ];
 
+// One weight catalog for both apps. New verified weights get their own
+// folder, so a failed update never overwrites a working previous model.
+#[derive(Deserialize)]
+struct PersianModel {
+    url: &'static str,
+    size: u64,
+    sha256: &'static str,
+    original: &'static str,
+    #[serde(skip)]
+    directory: String,
+}
+impl PersianModel {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec {
+            url: self.url,
+            size: self.size,
+            sha256: self.sha256,
+        }
+    }
+}
+
+fn persian_model(name: &str) -> &'static PersianModel {
+    use std::{collections::HashMap, sync::LazyLock};
+    static MODELS: LazyLock<HashMap<String, PersianModel>> = LazyLock::new(|| {
+        let mut records: HashMap<String, PersianModel> =
+            serde_json::from_str(include_str!("../assets/persian/models.json"))
+                .expect("checked Persian models");
+        for (key, model) in &mut records {
+            assert!(
+                model.sha256.len() == 64 && model.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            );
+            model.directory = if model.sha256 == model.original {
+                key.clone()
+            } else {
+                format!("{key}-{}", model.sha256)
+            };
+        }
+        records
+    });
+    &MODELS[name]
+}
+
 impl PersianVoice {
     /// Parse a CLI value or settings id (`"tiny-ava"`, `"pocket-v2"`, `"pocket"`,
     /// `"amir"`, `"gyro"`, `"reza_ibrahim"`, `"ganji"`, `"ganji_adabi"`).
@@ -314,8 +356,8 @@ impl PersianVoice {
     /// Directory name under the models root.
     pub fn dir_name(self) -> &'static str {
         match self {
-            Self::TinyAva => "tiny-ava",
-            Self::PocketV2 => "pocket-farsi-v2",
+            Self::TinyAva => &persian_model("tiny-ava").directory,
+            Self::PocketV2 => &persian_model("pocket-farsi-v2").directory,
             Self::Pocket => "pocket-farsi-v1",
             Self::Amir => "vits-piper-fa_IR-amir-medium",
             Self::Gyro => "vits-piper-fa_IR-gyro-medium",
@@ -344,12 +386,8 @@ impl PersianVoice {
     /// `models::download`).
     pub fn url(self) -> &'static str {
         match self {
-            Self::TinyAva => {
-                "https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/tiny-ava-parisa.onnx"
-            }
-            Self::PocketV2 => {
-                "https://huggingface.co/saostad/readly-voices/resolve/main/pocket-farsi-v2/pocket-farsi-v2.onnx"
-            }
+            Self::TinyAva => persian_model("tiny-ava").url,
+            Self::PocketV2 => persian_model("pocket-farsi-v2").url,
             Self::Pocket => {
                 "https://huggingface.co/saostad/readly-voices/resolve/main/pocket-farsi-v1/pocket-farsi-v1.onnx"
             }
@@ -408,16 +446,8 @@ impl PersianVoice {
     /// entry here (plus its `url`).
     pub fn download_spec(self) -> Option<DownloadSpec> {
         match self {
-            Self::TinyAva => Some(DownloadSpec {
-                url: self.url(),
-                size: 21_361_734,
-                sha256: "90418714f60c1095beb2249993725c5eb63bfb0a0aaaf43d6c0a32613602f45e",
-            }),
-            Self::PocketV2 => Some(DownloadSpec {
-                url: self.url(),
-                size: 226_378_457,
-                sha256: "53a49a5d2fdf94832a0163939c38eb638789ae1f1678dccdd539240dffcf4703",
-            }),
+            Self::TinyAva => Some(persian_model("tiny-ava").spec()),
+            Self::PocketV2 => Some(persian_model("pocket-farsi-v2").spec()),
             Self::Pocket => Some(DownloadSpec {
                 url: self.url(),
                 size: 226_396_445,
@@ -1184,7 +1214,14 @@ mod tests {
             assert_eq!(PersianVoice::parse(id), Some(voice));
             assert_eq!(voice.label(), label);
             assert_eq!(voice.short_label(), short);
-            assert_eq!(voice.dir_name(), dir);
+            if matches!(voice, PersianVoice::PocketV2 | PersianVoice::TinyAva) {
+                let spec = voice.download_spec().unwrap();
+                assert!(
+                    voice.dir_name() == dir || voice.dir_name() == format!("{dir}-{}", spec.sha256)
+                );
+            } else {
+                assert_eq!(voice.dir_name(), dir);
+            }
             assert_eq!(voice.model_file(), file);
             if !voice.is_piper() {
                 assert_eq!(voice.required_files(), [file]);
@@ -1193,16 +1230,12 @@ mod tests {
                     .expect("tiny-ava and pocket voices have a download spec");
                 assert_eq!(spec.url, voice.url());
                 let (url, size, sha256) = match voice {
-                    PersianVoice::TinyAva => (
-                        "https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/tiny-ava-parisa.onnx",
-                        21_361_734,
-                        "90418714f60c1095beb2249993725c5eb63bfb0a0aaaf43d6c0a32613602f45e",
-                    ),
-                    PersianVoice::PocketV2 => (
-                        "https://huggingface.co/saostad/readly-voices/resolve/main/pocket-farsi-v2/pocket-farsi-v2.onnx",
-                        226_378_457,
-                        "53a49a5d2fdf94832a0163939c38eb638789ae1f1678dccdd539240dffcf4703",
-                    ),
+                    PersianVoice::TinyAva | PersianVoice::PocketV2 => {
+                        assert!(spec.url.starts_with("https://huggingface.co/"));
+                        assert!(spec.size > 0);
+                        assert_eq!(spec.sha256.len(), 64);
+                        continue;
+                    }
                     PersianVoice::Pocket => (
                         "https://huggingface.co/saostad/readly-voices/resolve/main/pocket-farsi-v1/pocket-farsi-v1.onnx",
                         226_396_445,

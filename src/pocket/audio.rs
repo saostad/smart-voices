@@ -141,7 +141,7 @@ pub(crate) struct RawPiece {
 
 /// Per-piece emission callback for [`finish_speech`]: each finished piece
 /// and pause, in order.
-type OnPiece<'a> = Option<&'a mut dyn FnMut(&[f32])>;
+pub(crate) type OnPiece<'a> = Option<&'a mut dyn FnMut(&[f32])>;
 
 /// Finish raw pieces into playable audio: per piece, trim (the first
 /// piece's start keeps [`TRIM_KEEP_MS`]; the last piece's end keeps

@@ -29,6 +29,7 @@ pub(crate) mod runtime;
 pub mod sentencepiece;
 pub mod settings;
 pub(crate) mod speech;
+#[cfg(not(dorna_mobile))]
 pub(crate) mod speech_updates;
 mod studio;
 pub(crate) mod text;
@@ -36,12 +37,15 @@ pub mod text_v2;
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ort::session::{Session, SessionInputValue, SessionInputs};
 use serde::Deserialize;
 
-use crate::engine::{EngineError, PersianVoice};
+use crate::engine::EngineError;
+#[cfg(not(dorna_mobile))]
+use crate::engine::PersianVoice;
 
 use self::audio::{RawPiece, finish_speech};
 use self::g2p::G2p;
@@ -223,8 +227,8 @@ impl Rng {
 pub struct PocketEngine {
     session: Session,
     config: PocketConfig,
-    tokenizer: SentencePiece,
-    g2p: Option<G2p>,
+    tokenizer: Arc<SentencePiece>,
+    planner: Option<Arc<Mutex<Planner>>>,
     /// Flow-LM cache rows for the voice prompt, reused by every chunk.
     voice_flow: Vec<f32>,
     voice_len: usize,
@@ -244,6 +248,7 @@ struct StepOutput {
 impl PocketEngine {
     /// Load the Pocket model for `voice` from the models root. The v1/v2
     /// front end comes from the model's metadata flags, not the voice.
+    #[cfg(not(dorna_mobile))]
     pub fn load(models_root: &Path, voice: PersianVoice) -> Result<Self, EngineError> {
         let dir = models_root.join(voice.dir_name());
         let file = dir.join(voice.model_file());
@@ -253,6 +258,12 @@ impl PocketEngine {
                 format!("{} is not a Pocket voice", voice.id()),
             ));
         }
+        Self::from_file(&file)
+    }
+
+    pub fn from_file(path: &Path) -> Result<Self, EngineError> {
+        let file = path.to_owned();
+        let dir = path.parent().unwrap_or(path).to_owned();
         if !file.exists() {
             return Err(EngineError::MissingModel(file));
         }
@@ -360,14 +371,19 @@ impl PocketEngine {
         let mut engine = Self {
             session,
             config,
-            tokenizer,
-            g2p: None,
+            tokenizer: Arc::new(tokenizer),
+            planner: None,
             voice_flow: Vec::new(),
             voice_len: 0,
             rng: Rng::new(),
         };
         if engine.config.is_v2() {
-            engine.g2p = Some(G2p::load()?);
+            engine.planner = Some(Arc::new(Mutex::new(Planner {
+                g2p: G2p::load()?,
+                tokenizer: engine.tokenizer.clone(),
+                #[cfg(dorna_mobile)]
+                prepared: None,
+            })));
         }
         // Prefill the voice once; every chunk restarts from this cache.
         let voice_len = voice_shape[0];
@@ -539,6 +555,7 @@ impl PocketEngine {
         &mut self,
         chunk: &str,
         settings: &PocketSettings,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>, EngineError> {
         let prepared = prepare_text_prompt(
             chunk,
@@ -587,6 +604,9 @@ impl PocketEngine {
         let mut latent = vec![0.0; self.config.latent_dim];
         let mut eos_frame: Option<usize> = None;
         for frame in 0..max_frames {
+            if stopped() {
+                return Ok(Vec::new());
+            }
             let out = self.run_step_with_noise(
                 &latent,
                 if frame == 0 { 1.0 } else { 0.0 },
@@ -736,6 +756,7 @@ impl PocketEngine {
         text: &str,
         depth: usize,
         settings: &PocketSettings,
+        stopped: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>, EngineError> {
         let tokens = self.tokenizer.encode(text).len();
         let cap_seconds = ((tokens as f64 / self.config.tokens_per_second_estimate
@@ -747,7 +768,7 @@ impl PocketEngine {
         let sample_rate = f64::from(self.config.sample_rate);
         let mut shortest: Option<Vec<f32>> = None;
         for _ in 0..=1 {
-            let audio = self.generate_once(text, settings)?;
+            let audio = self.generate_once(text, settings, stopped)?;
             if audio.len() as f64 / sample_rate <= limit {
                 return Ok(audio);
             }
@@ -769,12 +790,14 @@ impl PocketEngine {
         );
         let half = words.len() / 2;
         let seam = vec![0.0; (SPLIT_SEAM.as_secs_f64() * sample_rate) as usize];
-        let mut out = self.generate_chunk(&words[..half].join(" "), depth + 1, settings)?;
+        let mut out =
+            self.generate_chunk(&words[..half].join(" "), depth + 1, settings, stopped)?;
         out.extend_from_slice(&seam);
         out.extend_from_slice(&self.generate_chunk(
             &words[half..].join(" "),
             depth + 1,
             settings,
+            stopped,
         )?);
         Ok(out)
     }
@@ -783,12 +806,33 @@ impl PocketEngine {
     ///
     /// `speed` is clamped to 0.5..=2.0 (non-finite values become 1.0) and
     /// applied as a resample, so pitch moves with speed.
+    #[cfg(not(dorna_mobile))]
     pub fn synthesize(&mut self, text: &str, speed: f32) -> Result<Vec<f32>, EngineError> {
+        self.synthesize_stream(
+            text,
+            speed,
+            &crate::pocket::settings::current_settings(),
+            &crate::pocket::speech_updates::current(),
+            &|| false,
+            None,
+        )
+    }
+
+    pub(crate) fn synthesize_stream(
+        &mut self,
+        text: &str,
+        speed: f32,
+        pocket_settings: &crate::pocket::settings::PocketSettings,
+        speech: &crate::pocket::speech::Profile,
+        stopped: &dyn Fn() -> bool,
+        on_piece: crate::pocket::audio::OnPiece<'_>,
+    ) -> Result<Vec<f32>, EngineError> {
         let text = text.replace('\0', "");
-        let pocket_settings = settings::current_settings();
-        let speech = speech_updates::current();
-        let chunks = if self.config.is_v2() {
-            self.v2_chunks(&text, &pocket_settings, &speech)?
+        let chunks = if let Some(planner) = &self.planner {
+            let mut planner = planner
+                .lock()
+                .map_err(|_| EngineError::PocketData("Restart the Persian voice.".into()))?;
+            planner.plan(&text, pocket_settings, speech, stopped)?
         } else {
             let normalized = normalize(&text);
             if normalized.is_empty() {
@@ -822,10 +866,16 @@ impl PocketEngine {
                 vec![(chunk.as_str(), *end)]
             };
             for (part, end) in parts {
+                if stopped() {
+                    return Ok(Vec::new());
+                }
                 let audio = if let Some(take) = pocket.then(|| speech.take(part)).flatten() {
                     take.to_vec()
                 } else {
-                    let mut audio = self.generate_chunk(part, 0, &pocket_settings)?;
+                    let mut audio = self.generate_chunk(part, 0, pocket_settings, stopped)?;
+                    if stopped() {
+                        return Ok(Vec::new());
+                    }
                     if end == PieceEnd::FullStop {
                         intonation::settle(
                             &mut audio,
@@ -839,11 +889,62 @@ impl PocketEngine {
                 pieces.push(RawPiece { audio, end });
             }
         }
-        let audio = finish_speech(&pieces, sample_rate, speed, None, Some(&pocket_settings));
+        let audio = finish_speech(&pieces, sample_rate, speed, on_piece, Some(pocket_settings));
         if audio.is_empty() {
             return Err(EngineError::NoAudio(text));
         }
         Ok(audio)
+    }
+
+    #[cfg(dorna_mobile)]
+    pub(crate) fn planner(&self) -> Option<Arc<Mutex<Planner>>> {
+        self.planner.clone()
+    }
+}
+
+type Chunks = Vec<(String, PieceEnd)>;
+
+/// The mobile reader can plan the next sentence while ONNX renders this one.
+/// A plan is consumed once and only with the same validated voice profile.
+pub(crate) struct Planner {
+    g2p: G2p,
+    tokenizer: Arc<SentencePiece>,
+    #[cfg(dorna_mobile)]
+    prepared: Option<(String, Vec<u8>, Chunks)>,
+}
+
+impl Planner {
+    #[cfg(dorna_mobile)]
+    pub(crate) fn prepare(
+        &mut self,
+        text: &str,
+        settings: &PocketSettings,
+        speech: &speech::Profile,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<(), EngineError> {
+        self.prepared = None;
+        let chunks = self.v2_chunks(text, settings, speech, stopped)?;
+        if !stopped() {
+            self.prepared = Some((text.to_owned(), speech.raw.clone(), chunks));
+        }
+        Ok(())
+    }
+
+    fn plan(
+        &mut self,
+        text: &str,
+        settings: &PocketSettings,
+        speech: &speech::Profile,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Chunks, EngineError> {
+        #[cfg(dorna_mobile)]
+        if let Some((source, profile, chunks)) = self.prepared.take()
+            && source == text
+            && profile == speech.raw
+        {
+            return Ok(chunks);
+        }
+        self.v2_chunks(text, settings, speech, stopped)
     }
 
     /// v2 chunk list: normalize, split into sentences, pronounce each
@@ -864,7 +965,8 @@ impl PocketEngine {
         text: &str,
         settings: &PocketSettings,
         speech: &speech::Profile,
-    ) -> Result<Vec<(String, PieceEnd)>, EngineError> {
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Chunks, EngineError> {
         let normalized = normalize_fa::marked(text);
         let sentences = split_sentences(&normalized);
         if sentences.is_empty() {
@@ -872,6 +974,9 @@ impl PocketEngine {
         }
         let mut chunks = Vec::new();
         for (sentence_index, sentence) in sentences.iter().enumerate() {
+            if stopped() {
+                return Ok(Vec::new());
+            }
             let sentence_end = if sentence_index + 1 == sentences.len() {
                 classify_piece_end(&normalized)
             } else {
@@ -894,11 +999,7 @@ impl PocketEngine {
             let windows = g2p_windows(sentence, settings.g2p_window_chars);
             let mut ph_words: Vec<String> = Vec::new();
             let mut counts: Vec<usize> = Vec::new();
-            for (ph, ct) in crate::persian::pronounce_windows(
-                self.g2p.as_mut().expect("v2 pronunciation model"),
-                &windows,
-                speech,
-            )? {
+            for (ph, ct) in crate::persian::pronounce_windows(&mut self.g2p, &windows, speech)? {
                 ph_words.extend(ph);
                 counts.extend(ct);
             }

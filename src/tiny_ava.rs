@@ -10,7 +10,9 @@ use std::path::Path;
 
 use ort::session::{Session, SessionInputValue, SessionInputs};
 
-use crate::engine::{EngineError, PersianVoice};
+use crate::engine::EngineError;
+#[cfg(not(dorna_mobile))]
+use crate::engine::PersianVoice;
 
 use crate::pocket::audio::{RawPiece, finish_speech_gentle};
 use crate::pocket::g2p::G2p;
@@ -714,9 +716,16 @@ pub struct TinyAvaEngine {
 impl TinyAvaEngine {
     /// Load `tiny-ava-parisa.onnx` from `models_root/tiny-ava/` and the
     /// embedded `Homo-GE2PE` Persian G2P model.
+    #[cfg(not(dorna_mobile))]
     pub fn load(models_root: &Path) -> Result<Self, EngineError> {
         let dir = models_root.join(PersianVoice::TinyAva.dir_name());
         let file = dir.join(PersianVoice::TinyAva.model_file());
+        Self::from_file(&file)
+    }
+
+    pub fn from_file(path: &Path) -> Result<Self, EngineError> {
+        let file = path.to_owned();
+        let dir = path.parent().unwrap_or(path).to_owned();
         if !file.exists() {
             return Err(EngineError::MissingModel(file));
         }
@@ -738,16 +747,16 @@ impl TinyAvaEngine {
         SAMPLE_RATE as i32
     }
 
-    fn pronouncable_items(&mut self, text: &str) -> Result<Vec<TokenItem>, EngineError> {
+    fn pronouncable_items(
+        &mut self,
+        text: &str,
+        speech: &crate::pocket::speech::Profile,
+    ) -> Result<Vec<TokenItem>, EngineError> {
         let with_mark = ensure_terminal_mark(text);
         let mut items = Vec::new();
         let mut stress_state = StressState::default();
         let windows = g2p_windows(&with_mark, G2P_WINDOW_CHARS);
-        let readings = crate::persian::pronounce_windows(
-            &mut self.g2p,
-            &windows,
-            &crate::pocket::speech_updates::current(),
-        )?;
+        let readings = crate::persian::pronounce_windows(&mut self.g2p, &windows, speech)?;
         for (window, (final_ph, new_counts)) in windows.into_iter().zip(readings) {
             let clean = clean_sentence_for_g2p(&window);
             if clean.trim().is_empty() {
@@ -820,7 +829,27 @@ impl TinyAvaEngine {
     }
 
     /// Synthesize `text` at `speed`, returning gently mastered 24 kHz mono audio.
+    #[cfg(not(dorna_mobile))]
     pub fn synthesize(&mut self, text: &str, speed: f32) -> Result<Vec<f32>, EngineError> {
+        self.synthesize_stream(
+            text,
+            speed,
+            &crate::pocket::settings::current_settings(),
+            &crate::pocket::speech_updates::current(),
+            &|| false,
+            None,
+        )
+    }
+
+    pub(crate) fn synthesize_stream(
+        &mut self,
+        text: &str,
+        speed: f32,
+        pocket_settings: &crate::pocket::settings::PocketSettings,
+        speech: &crate::pocket::speech::Profile,
+        stopped: &dyn Fn() -> bool,
+        on_piece: crate::pocket::audio::OnPiece<'_>,
+    ) -> Result<Vec<f32>, EngineError> {
         let cleaned = text.replace('\0', "");
         let normalized = crate::pocket::normalize_fa::marked(&cleaned);
         let sentences = split_sentences(&normalized);
@@ -838,8 +867,14 @@ impl TinyAvaEngine {
                 PieceEnd::Sentence
             };
             for (piece_text, piece_end) in split_long_sentence(sentence, sent_end) {
-                let items = self.pronouncable_items(&piece_text)?;
+                if stopped() {
+                    return Ok(Vec::new());
+                }
+                let items = self.pronouncable_items(&piece_text, speech)?;
                 for (toks, stress, end) in split_items_to_budget(&items, piece_end) {
+                    if stopped() {
+                        return Ok(Vec::new());
+                    }
                     let wav = self.run_onnx(&toks, &stress, neural_speed)?;
                     if !wav.is_empty() {
                         raw_pieces.push(RawPiece { audio: wav, end });
@@ -852,8 +887,8 @@ impl TinyAvaEngine {
             &raw_pieces,
             SAMPLE_RATE,
             resample_speed,
-            None,
-            &crate::pocket::settings::current_settings(),
+            on_piece,
+            pocket_settings,
         );
         if audio.is_empty() {
             return Err(EngineError::NoAudio(text.to_string()));

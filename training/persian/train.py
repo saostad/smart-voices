@@ -7,7 +7,6 @@ import json
 import math
 from pathlib import Path
 import re
-import tomllib
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
@@ -97,6 +96,7 @@ def evaluate(model, test, config):
 
 
 def corrections(path):
+    import tomllib
     """Keep exact phrases in the runtime lexicon, learn from their individual words."""
     for index, rule in enumerate(tomllib.loads(path.read_text()).get("entry", []), 1):
         words, phones = rule["written"].split(), rule["phones"].split()

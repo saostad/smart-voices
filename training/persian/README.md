@@ -72,3 +72,32 @@ a correction. Test before pushing because the live data URL follows main.
 To ship the latest baseline with an offline build of Readly, include the same
 file under app/src/main/resources/app/readly/persian when packaging Readly.
 Engine code, the context model and new schemas still require app releases.
+
+### One speech engine for desktop, radio and Android
+
+The Readly library in [persian-core](../../persian-core) compiles the same Pocket,
+Tiny Ava, G2P, intonation, noise reduction and mastering sources as the desktop
+app. Platform playback and cancellation use the C ABI. The build produces
+`dorna.json` and `dorna-android-arm64.zip` alongside the installers. The manifest
+pins the Smart Voices commit, core revision and digest of each packaged file.
+The radio server includes the core ID in the voice revision so it regenerates
+audio after a code, model or public dictionary change.
+
+Add approved, public examples to `training/persian/examples.tsv`. On a change
+to the training inputs the release job trains the context model, checks its
+held-out score against the reference, and supplies the same bytes to all builds.
+An unchanged public snapshot is verified by digest. Use Python 3.11+ to reproduce
+the build locally from the project root.
+
+```sh
+python3 persian-core/bundle.py train "$HOME/.cache/dorna-training"
+cargo test
+bash persian-core/android.sh
+```
+
+For a new acoustic checkpoint, publish a compatible ONNX file first, then
+update its URL, size and SHA-256 in `assets/persian/models.json`. Prefer an
+immutable Hugging Face revision. Preserve `original` to identify pre-migration
+installations. A changed digest selects a separate install folder. This workflow
+does not train an acoustic voice from articles, private dictionaries or listener
+recordings. A change to the native interface requires a new ABI and reader support.

@@ -13,6 +13,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
 
+/// Release builds pin the identity of the exact source, models and pronunciation data.
+pub const CORE: &str = env!("DORNA_CORE_ID");
 pub const FILE: &str = "persian-pronunciations.toml";
 const TEMPLATE: &str = r#"# Exact readings for Pocket v2 and Tiny Ava. One phone group per word.
 # Optional profile limits an entry to requests from one app. Leave it out for all apps.
@@ -40,7 +42,7 @@ struct Word {
     features: HashMap<String, Vec<f64>>,
 }
 static MODEL: LazyLock<Model> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../assets/persian/context.json"))
+    serde_json::from_str(include_str!(env!("DORNA_CONTEXT_PATH")))
         .expect("validated Persian context model")
 });
 
@@ -176,12 +178,15 @@ impl Dictionary {
                 "Cannot save the Persian dictionary. Check the settings folder.".into()
             })
     }
+    #[cfg(not(dorna_mobile))]
     pub fn revision(&self, replacements: &[u8]) -> String {
         self.revision_with_speech(replacements, &crate::pocket::speech_updates::current().raw)
     }
+    #[cfg(not(dorna_mobile))]
     pub(crate) fn revision_with_speech(&self, replacements: &[u8], raw: &[u8]) -> String {
         let mut h = ring::digest::Context::new(&ring::digest::SHA256);
-        h.update(include_bytes!("../assets/persian/context.json"));
+        h.update(include_bytes!(env!("DORNA_CONTEXT_PATH")));
+        h.update(CORE.as_bytes());
         h.update(replacements);
         h.update(raw);
         h.update(include_bytes!("../assets/persian/artists.tsv"));
@@ -459,6 +464,7 @@ fn aligned(g: &mut G2p, s: &str) -> Result<(Vec<String>, Vec<usize>), EngineErro
 
 type Reading = (Vec<String>, Vec<usize>);
 
+#[cfg(not(dorna_mobile))]
 pub fn pronounce(g: &mut G2p, window: &str) -> Result<Reading, EngineError> {
     pronounce_windows(
         g,
@@ -499,14 +505,21 @@ pub(crate) fn pronounce_windows(
         if let Some(r) = req.borrow().as_ref() {
             return Ok(collect(r));
         }
-        let path = crate::settings::settings_path()
-            .ok_or_else(|| EngineError::PocketData("Cannot locate the settings folder.".into()))?
-            .with_file_name(FILE);
-        let dict = Dictionary::load(&path).map_err(EngineError::PocketData)?;
-        Ok(collect(&Request {
-            dict,
-            ..Default::default()
-        }))
+        #[cfg(dorna_mobile)]
+        return Ok(collect(&Request::default()));
+        #[cfg(not(dorna_mobile))]
+        {
+            let path = crate::settings::settings_path()
+                .ok_or_else(|| {
+                    EngineError::PocketData("Cannot locate the settings folder.".into())
+                })?
+                .with_file_name(FILE);
+            let dict = Dictionary::load(&path).map_err(EngineError::PocketData)?;
+            Ok(collect(&Request {
+                dict,
+                ..Default::default()
+            }))
+        }
     })?;
     let mut readings = Vec::with_capacity(windows.len());
     let mut offset = 0;

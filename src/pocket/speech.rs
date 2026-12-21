@@ -34,7 +34,7 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
-    pub(super) fn parse(raw: Vec<u8>) -> Result<Self, &'static str> {
+    pub(crate) fn parse(raw: Vec<u8>) -> Result<Self, &'static str> {
         let data: Speech = serde_json::from_slice(&raw).map_err(|_| "invalid speech file")?;
         if data.schema != 1 || data.words.is_empty() {
             return Err("unsupported or empty speech data");
@@ -90,6 +90,21 @@ impl Profile {
             data,
             takes,
         })
+    }
+
+    #[cfg(dorna_mobile)]
+    pub(crate) fn for_reader(raw: Vec<u8>) -> Result<Self, &'static str> {
+        static BASE: std::sync::LazyLock<Profile> = std::sync::LazyLock::new(|| {
+            Profile::parse(DATA.to_vec()).expect("checked baseline speech profile")
+        });
+        let profile = Profile::parse(raw)?;
+        if profile.number < BASE.number
+            || (profile.number == BASE.number
+                && (profile.version() != BASE.version() || profile.raw != BASE.raw))
+        {
+            return Err("outdated or conflicting phone profile");
+        }
+        Ok(profile)
     }
 
     pub(crate) fn version(&self) -> &str {

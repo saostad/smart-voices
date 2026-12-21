@@ -140,6 +140,7 @@ impl PocketSettings {
 /// Current Pocket settings: the scoped invocation's, else the settings file.
 /// A missing or invalid file falls back to the defaults (logged; the app
 /// already warned about the file at startup).
+#[cfg(not(dorna_mobile))]
 pub fn current_settings() -> PocketSettings {
     if let Some(settings) = crate::settings::invocation_settings() {
         return settings.pocket;

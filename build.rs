@@ -1,7 +1,11 @@
 //! Keep the dynamically loaded ONNX Runtime findable beside the executable.
 //! scripts/fetch-onnxruntime.sh supplies the pinned runtime library.
 
+#[path = "persian-core/prepare.rs"]
+mod prepare;
 fn main() {
+    prepare::prepare(".");
+    println!("cargo::rustc-check-cfg=cfg(dorna_mobile)");
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     println!("cargo:rerun-if-changed=packaging/windows/smart-voices.ico");
     if target_os == "windows" {
