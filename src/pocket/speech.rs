@@ -205,5 +205,6 @@ mod tests {
         assert!(pcm.len() > 2400 && pcm.iter().any(|v| v.abs() > 0.1));
         assert_eq!(profile.reading("هلوی").as_deref(), Some("holuye1"));
         assert_eq!(profile.reading("هلو").as_deref(), Some("holu"));
+        assert_eq!(profile.reading("جورجیا").as_deref(), Some("jurjiyA"));
     }
 }
