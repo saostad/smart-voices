@@ -296,6 +296,9 @@ pub fn run() -> i32 {
             }
         }
     });
+    if let Some(path) = &settings_file {
+        crate::pocket::speech_updates::start(path, &settings.pocket);
+    }
     let mut app = App::new(
         proxy,
         settings,

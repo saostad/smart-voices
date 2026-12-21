@@ -743,7 +743,11 @@ impl TinyAvaEngine {
         let mut items = Vec::new();
         let mut stress_state = StressState::default();
         let windows = g2p_windows(&with_mark, G2P_WINDOW_CHARS);
-        let readings = crate::persian::pronounce_windows(&mut self.g2p, &windows)?;
+        let readings = crate::persian::pronounce_windows(
+            &mut self.g2p,
+            &windows,
+            &crate::pocket::speech_updates::current(),
+        )?;
         for (window, (final_ph, new_counts)) in windows.into_iter().zip(readings) {
             let clean = clean_sentence_for_g2p(&window);
             if clean.trim().is_empty() {

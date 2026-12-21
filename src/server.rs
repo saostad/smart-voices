@@ -853,12 +853,14 @@ fn control_reply(
                 .pocket
                 .ending
                 .clone();
-            let revision = dict.revision(
+            let (speech, status) = crate::pocket::speech_updates::snapshot();
+            let revision = dict.revision_with_speech(
                 json!([replacements.entries(), ending])
                     .to_string()
                     .as_bytes(),
+                &speech.raw,
             );
-            let mut result = json!({"model":crate::persian::version(),"revision":revision,"speechVersion":crate::pocket::speech::version()});
+            let mut result = json!({"model":crate::persian::version(),"revision":revision,"speechVersion":speech.version(),"speechUpdate":status});
             if path == "/v1/persian" {
                 result["entry"] = json!(dict.entry);
             }
@@ -1030,6 +1032,7 @@ pub fn run(args: &[String], path: &Path) -> Result<(), String> {
     let server =
         Server::http(&settings.server.listen).map_err(|e| format!("HTTP listen failed: {e}"))?;
     let stop = Arc::new(AtomicBool::new(false));
+    crate::pocket::speech_updates::start(path, &settings.pocket);
     let signal = stop.clone();
     ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))
         .map_err(|e| format!("signal handler failed: {e}"))?;

@@ -231,9 +231,19 @@ tray menu is also available from the command line and the [HTTP API](#http-api):
 
 The commands in the first rows act on the running tray app, or on
 `smart-voices serve` if there's no tray, so `smart-voices pause` pauses whatever
-is reading. `config set` applies right away on a running app, except `server.*`
-and `shortcuts.*`, which need a restart. Set `SMART_VOICES_URL` and
+is reading. `config set` applies right away on a running app, except `server.*`,
+`shortcuts.*` and `pocket.speech_*`, which need a restart. Set `SMART_VOICES_URL` and
 `SMART_VOICES_TOKEN` to control a service on another machine.
+
+Smart Voices, Readly and Dorna Radio share [Persian speech data](training/persian/README.md#shared-speech-updates).
+To enable background updates, run `smart-voices config set pocket.speech_update_hours 24`
+and restart the tray or server. The default of zero disables requests. A check
+at startup and every configured interval fetches only the public speech file
+from GitHub. Text, local dictionaries and recordings on your device stay local.
+Under `[pocket]`, `speech_timeout_seconds` defaults to 30 and `speech_max_bytes`
+to 8388608 (the format limit). Both must be positive. The last verified version
+stays available offline. `GET /v1/persian/revision` reports `speechVersion` and
+`speechUpdate`, including `fallback` after a failed check.
 
 These commands need nothing running (handy for scripts and testing):
 

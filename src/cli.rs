@@ -548,6 +548,7 @@ fn synth(args: &[String], path: &Path) -> Result<(), String> {
     }
     format.check_encoder()?;
     let mut settings = load(path)?;
+    crate::pocket::speech_updates::restore(path, &settings.pocket);
     for (key, value) in &options.overrides {
         if key != "__voice" {
             set(&mut settings, key, value)?;

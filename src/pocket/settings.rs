@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PocketSettings {
+    /// Hours between shared Persian profile checks. Zero keeps all downloads off.
+    pub speech_update_hours: u16,
+    pub speech_timeout_seconds: u16,
+    pub speech_max_bytes: u32,
     /// Highest token budget per chunk.
     pub max_tokens: usize,
     /// Lowest token budget per chunk.
@@ -54,6 +58,9 @@ impl Default for EndingSettings {
 impl Default for PocketSettings {
     fn default() -> Self {
         Self {
+            speech_update_hours: 0,
+            speech_timeout_seconds: 30,
+            speech_max_bytes: 8 * 1024 * 1024,
             max_tokens: 50,
             min_tokens: 8,
             temperature: 0.3,
@@ -71,6 +78,12 @@ impl Default for PocketSettings {
 
 impl PocketSettings {
     pub fn validate(&self) -> Result<(), String> {
+        if self.speech_timeout_seconds == 0 {
+            return Err("pocket.speech_timeout_seconds must be positive".into());
+        }
+        if self.speech_max_bytes == 0 || self.speech_max_bytes > 8 * 1024 * 1024 {
+            return Err("pocket.speech_max_bytes must be between 1 and 8388608".into());
+        }
         if !(8..=50).contains(&self.max_tokens) {
             return Err("pocket.max_tokens must be between 8 and 50".into());
         }
@@ -149,6 +162,19 @@ pub fn current_settings() -> PocketSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_enables_speech_updates_without_enabling_network_by_default() {
+        let mut settings = crate::settings::Settings::default();
+        let key = "pocket.speech_update_hours";
+        assert_eq!(
+            crate::cli::values(&settings).unwrap().get(key),
+            Some(&serde_json::json!(0))
+        );
+        crate::cli::set(&mut settings, key, "24").unwrap();
+        assert_eq!(crate::cli::values(&settings).unwrap()[key], 24);
+        assert!(crate::cli::set(&mut settings, "pocket.speech_timeout_seconds", "0").is_err());
+    }
 
     #[test]
     fn defaults_validate_with_longer_chunks() {

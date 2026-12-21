@@ -43,20 +43,30 @@ fn median(values: &[f32]) -> Option<f32> {
     voiced.get(voiced.len() / 2).copied()
 }
 
-pub(super) fn settle(samples: &mut [f32], rate: u32, settings: &EndingSettings) {
+pub(super) fn settle(
+    samples: &mut [f32],
+    rate: u32,
+    settings: &EndingSettings,
+    contour: &super::speech::Cadence,
+) {
     if settings.sentence_fall_semitones == 0.0 {
         return;
     }
     // Use the same pitch tracker on both edges. The first syllable may
     // legitimately be higher, so only tame outliers above the speaker's range.
     samples.reverse();
-    shape(samples, rate, settings, true);
+    shape(samples, rate, settings, true, contour);
     samples.reverse();
-    shape(samples, rate, settings, false);
+    shape(samples, rate, settings, false, contour);
 }
 
-fn shape(samples: &mut [f32], rate: u32, settings: &EndingSettings, opening: bool) {
-    let contour = super::speech::cadence();
+fn shape(
+    samples: &mut [f32],
+    rate: u32,
+    settings: &EndingSettings,
+    opening: bool,
+    contour: &super::speech::Cadence,
+) {
     let EndingSettings {
         sentence_fall_semitones: fall,
         sentence_fall_ms: ms,
@@ -225,7 +235,12 @@ mod tests {
         let mut y = tone(222.0);
         y.extend(vec![0.0; 2400]);
         let before = y.clone();
-        settle(&mut y, 24000, &EndingSettings::default());
+        settle(
+            &mut y,
+            24000,
+            &EndingSettings::default(),
+            crate::pocket::speech_updates::current().cadence(),
+        );
         assert_eq!(before.len(), y.len());
         assert_eq!(&before[..16000], &y[..16000]);
         assert_eq!(&before[24000..], &y[24000..]);
@@ -256,7 +271,12 @@ mod tests {
         let mut y = tone(300.);
         y.reverse();
         let before = y.clone();
-        settle(&mut y, 24000, &EndingSettings::default());
+        settle(
+            &mut y,
+            24000,
+            &EndingSettings::default(),
+            crate::pocket::speech_updates::current().cadence(),
+        );
         assert_ne!(before[..2400], y[..2400]);
         assert_eq!(before[9000..15000], y[9000..15000]);
         assert!(y.iter().all(|v| v.is_finite()));
@@ -267,13 +287,23 @@ mod tests {
         let mut settings = EndingSettings::default();
         for mut y in [vec![], vec![0.0; 24000], vec![0.4; 120], tone(130.0)] {
             let before = y.clone();
-            settle(&mut y, 24000, &settings);
+            settle(
+                &mut y,
+                24000,
+                &settings,
+                crate::pocket::speech_updates::current().cadence(),
+            );
             assert_eq!(before, y);
         }
         settings.sentence_fall_semitones = 0.0;
         let mut y = tone(220.0);
         let before = y.clone();
-        settle(&mut y, 24000, &settings);
+        settle(
+            &mut y,
+            24000,
+            &settings,
+            crate::pocket::speech_updates::current().cadence(),
+        );
         assert_eq!(before, y);
     }
 }

@@ -61,8 +61,14 @@ Other voices use their own speaker. The cadence factors scale the configured
 sentence fall for the previous syllable, final level and opening pitch threshold.
 Setting the fall to zero bypasses both edges.
 
-A Smart Voices build embeds this file. A change advances the Persian revision so
-Dorna Radio refreshes its announcements. Readly checks this public file directly,
-validates it and keeps the last good version on device. Include a current offline
-copy under app/src/main/resources/app/readly/persian when packaging Readly.
+Both apps embed a baseline. After validation, a single push to Smart Voices main
+makes the version available to Readly and to Smart Voices installations with
+`pocket.speech_update_hours` enabled. Each reads the same public file, validates
+it and caches it locally. The tray and server pin the profile for each synthesis.
+The profile bytes are part of the Persian revision so Dorna Radio rebuilds its
+announcements before switching the catalog. Use a higher version even to revert
+a correction. Test before pushing because the live data URL follows main.
+
+To ship the latest baseline with an offline build of Readly, include the same
+file under app/src/main/resources/app/readly/persian when packaging Readly.
 Engine code, the context model and new schemas still require app releases.

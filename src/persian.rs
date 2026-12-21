@@ -112,6 +112,15 @@ pub struct Entry {
     #[serde(default)]
     example: String,
 }
+pub(crate) fn valid_phones(p: &str) -> bool {
+    let stem = p.strip_suffix('1').unwrap_or(p);
+    !stem.is_empty()
+        && stem
+            .chars()
+            .all(|c| "aAeoiubptjsCxdrz;Sftqkglmnvhy?Z".contains(c))
+        && (!p.ends_with('1') || stem.ends_with('e'))
+}
+
 impl Dictionary {
     pub fn validate(&self) -> Result<(), String> {
         let mut keys = BTreeSet::new();
@@ -123,14 +132,7 @@ impl Dictionary {
                     .chars()
                     .all(|c| is_persian_letter(c) || c == ' ' || c == '\u{200c}')
                 || k.split_whitespace().count() != e.phones.split_whitespace().count()
-                || !e.phones.split_whitespace().all(|p| {
-                    let stem = p.strip_suffix('1').unwrap_or(p);
-                    !stem.is_empty()
-                        && stem
-                            .chars()
-                            .all(|c| "aAeoiubptjsCxdrz;Sftqkglmnvhy?Z".contains(c))
-                        && (!p.ends_with('1') || stem.ends_with('e'))
-                })
+                || !e.phones.split_whitespace().all(valid_phones)
                 || !keys.insert((&e.profile, k))
             {
                 return Err(format!(
@@ -175,10 +177,13 @@ impl Dictionary {
             })
     }
     pub fn revision(&self, replacements: &[u8]) -> String {
+        self.revision_with_speech(replacements, &crate::pocket::speech_updates::current().raw)
+    }
+    pub(crate) fn revision_with_speech(&self, replacements: &[u8], raw: &[u8]) -> String {
         let mut h = ring::digest::Context::new(&ring::digest::SHA256);
         h.update(include_bytes!("../assets/persian/context.json"));
         h.update(replacements);
-        h.update(crate::pocket::speech::DATA);
+        h.update(raw);
         h.update(include_bytes!("../assets/persian/artists.tsv"));
         h.update(include_bytes!("../assets/persian/phrases.tsv"));
         h.update(include_bytes!("../assets/persian/marked.tsv"));
@@ -455,9 +460,13 @@ fn aligned(g: &mut G2p, s: &str) -> Result<(Vec<String>, Vec<usize>), EngineErro
 type Reading = (Vec<String>, Vec<usize>);
 
 pub fn pronounce(g: &mut G2p, window: &str) -> Result<Reading, EngineError> {
-    pronounce_windows(g, &[window.to_owned()])?
-        .pop()
-        .ok_or_else(|| EngineError::PocketData("Missing Persian pronunciation window.".into()))
+    pronounce_windows(
+        g,
+        &[window.to_owned()],
+        &crate::pocket::speech_updates::current(),
+    )?
+    .pop()
+    .ok_or_else(|| EngineError::PocketData("Missing Persian pronunciation window.".into()))
 }
 
 // Keep the model's bounded input, but resolve names and homographs once
@@ -465,6 +474,7 @@ pub fn pronounce(g: &mut G2p, window: &str) -> Result<Reading, EngineError> {
 pub(crate) fn pronounce_windows(
     g: &mut G2p,
     windows: &[String],
+    speech: &crate::pocket::speech::Profile,
 ) -> Result<Vec<Reading>, EngineError> {
     let parts: Vec<_> = windows.iter().map(|w| fa_words(w)).collect();
     let marked: Vec<_> = parts
@@ -516,7 +526,8 @@ pub(crate) fn pronounce_windows(
             let group = &ph[at..at + n];
             at += n;
             let prediction = fixed[i].clone().or_else(|| {
-                crate::pocket::speech::reading(words[i])
+                speech
+                    .reading(words[i])
                     .or_else(|| predict(&words, i))
                     .map(|p| {
                         if group.last().is_some_and(|q| q.ends_with('1')) {

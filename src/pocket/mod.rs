@@ -29,6 +29,7 @@ pub(crate) mod runtime;
 pub mod sentencepiece;
 pub mod settings;
 pub(crate) mod speech;
+pub(crate) mod speech_updates;
 mod studio;
 pub(crate) mod text;
 pub mod text_v2;
@@ -785,8 +786,9 @@ impl PocketEngine {
     pub fn synthesize(&mut self, text: &str, speed: f32) -> Result<Vec<f32>, EngineError> {
         let text = text.replace('\0', "");
         let pocket_settings = settings::current_settings();
+        let speech = speech_updates::current();
         let chunks = if self.config.is_v2() {
-            self.v2_chunks(&text, &pocket_settings)?
+            self.v2_chunks(&text, &pocket_settings, &speech)?
         } else {
             let normalized = normalize(&text);
             if normalized.is_empty() {
@@ -815,17 +817,22 @@ impl PocketEngine {
         for (chunk, end) in &chunks {
             let pocket = self.config.is_v2() && sample_rate == 24_000;
             let parts = if pocket {
-                speech::pieces(chunk, *end)
+                speech.pieces(chunk, *end)
             } else {
                 vec![(chunk.as_str(), *end)]
             };
             for (part, end) in parts {
-                let audio = if let Some(take) = pocket.then(|| speech::take(part)).flatten() {
+                let audio = if let Some(take) = pocket.then(|| speech.take(part)).flatten() {
                     take.to_vec()
                 } else {
                     let mut audio = self.generate_chunk(part, 0, &pocket_settings)?;
                     if end == PieceEnd::FullStop {
-                        intonation::settle(&mut audio, sample_rate, &pocket_settings.ending);
+                        intonation::settle(
+                            &mut audio,
+                            sample_rate,
+                            &pocket_settings.ending,
+                            speech.cadence(),
+                        );
                     }
                     audio
                 };
@@ -856,6 +863,7 @@ impl PocketEngine {
         &mut self,
         text: &str,
         settings: &PocketSettings,
+        speech: &speech::Profile,
     ) -> Result<Vec<(String, PieceEnd)>, EngineError> {
         let normalized = normalize_fa::marked(text);
         let sentences = split_sentences(&normalized);
@@ -889,6 +897,7 @@ impl PocketEngine {
             for (ph, ct) in crate::persian::pronounce_windows(
                 self.g2p.as_mut().expect("v2 pronunciation model"),
                 &windows,
+                speech,
             )? {
                 ph_words.extend(ph);
                 counts.extend(ct);
