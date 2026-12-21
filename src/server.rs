@@ -839,7 +839,19 @@ fn control_reply(
                     "Check pronunciations.toml.",
                 )
             })?;
-            let revision = dict.revision(json!(replacements.entries()).to_string().as_bytes());
+            // Cached announcements also depend on how the voice ends a statement.
+            let ending = ctx
+                .settings
+                .read()
+                .expect("settings lock")
+                .pocket
+                .ending
+                .clone();
+            let revision = dict.revision(
+                json!([replacements.entries(), ending])
+                    .to_string()
+                    .as_bytes(),
+            );
             let mut result = json!({"model":crate::persian::version(),"revision":revision});
             if path == "/v1/persian" {
                 result["entry"] = json!(dict.entry);
@@ -1840,6 +1852,21 @@ mod tests {
         let get = fixture.request("GET", "/v1/settings", "");
         assert!(get.contains(r#""speed":1.5"#), "{get}");
     }
+    #[test]
+    fn full_stop_settings_refresh_cached_persian_recordings() {
+        let fixture = ControlFixture::new("persian_ending", None);
+        let before = fixture.request("GET", "/v1/persian/revision", "");
+        let changed = fixture.request(
+            "PATCH",
+            "/v1/settings",
+            r#"{"pocket.sentence_fall_semitones":2.0}"#,
+        );
+        assert!(changed.starts_with("HTTP/1.1 200"), "{changed}");
+        assert_ne!(before, fixture.request("GET", "/v1/persian/revision", ""));
+        let bad = fixture.request("PATCH", "/v1/settings", r#"{"pocket.sentence_fall_ms":0}"#);
+        assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
+    }
+
     #[test]
     fn persian_dictionary_writes_are_validated_and_persisted() {
         let fixture = ControlFixture::new("persian_dictionary", None);

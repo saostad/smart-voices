@@ -136,6 +136,7 @@ pub(crate) fn split_text(
 /// a mid-sentence cut keeps 25 ms at each cut side with no pause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PieceEnd {
+    FullStop,
     Sentence,
     Clause,
     Mid,

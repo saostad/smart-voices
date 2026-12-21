@@ -20,6 +20,31 @@ pub struct PocketSettings {
     pub frames_after_eos: usize,
     /// Characters per window when pronouncing a sentence with G2P.
     pub g2p_window_chars: usize,
+    /// Pocket v2 declarative sentence endings.
+    #[serde(flatten)]
+    pub ending: EndingSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EndingSettings {
+    pub sentence_fall_semitones: f32,
+    pub sentence_fall_ms: usize,
+    pub pitch_floor_hz: usize,
+    pub pitch_ceiling_hz: usize,
+    pub voicing_threshold: f32,
+}
+
+impl Default for EndingSettings {
+    fn default() -> Self {
+        Self {
+            sentence_fall_semitones: 3.0,
+            sentence_fall_ms: 300,
+            pitch_floor_hz: 100,
+            pitch_ceiling_hz: 400,
+            voicing_threshold: 0.63,
+        }
+    }
 }
 
 impl Default for PocketSettings {
@@ -32,6 +57,7 @@ impl Default for PocketSettings {
             eos_threshold: -2.0,
             frames_after_eos: 0,
             g2p_window_chars: 120,
+            ending: EndingSettings::default(),
         }
     }
 }
@@ -61,6 +87,22 @@ impl PocketSettings {
         }
         if !(40..=1000).contains(&self.g2p_window_chars) {
             return Err("pocket.g2p_window_chars must be between 40 and 1000".into());
+        }
+        let ending = &self.ending;
+        if !(0.0..=6.0).contains(&ending.sentence_fall_semitones) {
+            return Err("pocket.sentence_fall_semitones must be between 0 and 6".into());
+        }
+        if !(100..=600).contains(&ending.sentence_fall_ms) {
+            return Err("pocket.sentence_fall_ms must be between 100 and 600".into());
+        }
+        if !(60..=180).contains(&ending.pitch_floor_hz) {
+            return Err("pocket.pitch_floor_hz must be between 60 and 180".into());
+        }
+        if !(200..=600).contains(&ending.pitch_ceiling_hz) {
+            return Err("pocket.pitch_ceiling_hz must be between 200 and 600".into());
+        }
+        if !(0.5..=1.0).contains(&ending.voicing_threshold) {
+            return Err("pocket.voicing_threshold must be between 0.5 and 1".into());
         }
         Ok(())
     }

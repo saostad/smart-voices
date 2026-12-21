@@ -315,6 +315,14 @@ rate makes it drop words.
 | `eos_threshold` | -2 | End-of-speech logit threshold (-10–10); higher means the model stops sooner |
 | `frames_after_eos` | 0 | Frames generated after the end-of-speech signal (0–10); higher means a longer tail |
 | `g2p_window_chars` | 120 | Characters per pronunciation window for long sentences (40–1000); higher means fewer, longer windows |
+| `sentence_fall_semitones` | 3 | Pocket v2 full stops target this many semitones below the recent voice pitch (0–6). Set 0 to disable. |
+| `sentence_fall_ms` | 300 | Maximum length of the final voiced passage to shape (100–600 ms). |
+| `pitch_floor_hz` | 100 | Lowest pitch to track for statement endings (60–180 Hz). |
+| `pitch_ceiling_hz` | 400 | Highest pitch to track (200–600 Hz). |
+| `voicing_threshold` | 0.63 | Minimum normalized correlation for a voiced frame (0.5–1). |
+
+Pocket v2 applies the contour only at full stops and keeps the original duration.
+Questions, commas and already low endings keep their original inflection.
 
 `smart-voices synth … --set pocket.max_tokens 30` tries a value for one run without saving it.
 

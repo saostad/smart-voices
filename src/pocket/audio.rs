@@ -50,7 +50,7 @@ const GENTLE_CHAIN: FinishChain = FinishChain {
 /// `chain.trim_keep_ms`).
 fn trim_keep_ms_with(end: PieceEnd, outer_keep_ms: u64) -> u64 {
     match end {
-        PieceEnd::Sentence => outer_keep_ms,
+        PieceEnd::FullStop | PieceEnd::Sentence => outer_keep_ms,
         PieceEnd::Clause => TRIM_KEEP_CLAUSE_MS,
         PieceEnd::Mid => TRIM_KEEP_MID_MS,
     }
@@ -66,7 +66,7 @@ fn trim_keep_ms(end: PieceEnd) -> u64 {
 /// Pause after a piece ending with `end` (mid-sentence cuts get none).
 fn pause_after_ms_with(end: PieceEnd, sentence_pause_ms: u64) -> u64 {
     match end {
-        PieceEnd::Sentence => sentence_pause_ms,
+        PieceEnd::FullStop | PieceEnd::Sentence => sentence_pause_ms,
         PieceEnd::Clause => PAUSE_CLAUSE_MS,
         PieceEnd::Mid => 0,
     }

@@ -1013,7 +1013,7 @@ fn with_terminal_punctuation(text: &str) -> String {
     if let Some(last) = trimmed.chars().last()
         && matches!(
             last,
-            '.' | '!' | '?' | ':' | ';' | '…' | '。' | '！' | '？' | '．' | '؟'
+            '.' | '!' | '?' | ':' | ';' | '…' | '。' | '！' | '？' | '．' | '؟' | '،' | '؛'
         )
     {
         return trimmed.to_string();
@@ -2325,6 +2325,8 @@ mod tests {
     fn cjk_and_arabic_terminal_marks_need_no_period() {
         assert_eq!(sanitize_default("中文句子。")[0].text, "中文句子。");
         assert_eq!(sanitize_default("حالت چطوره؟")[0].text, "حالت چطوره؟");
+        assert_eq!(sanitize_default("با صدای گوگوش،")[0].text, "با صدای گوگوش،");
+        assert_eq!(sanitize_default("بخش نخست؛")[0].text, "بخش نخست؛");
     }
 
     #[test]

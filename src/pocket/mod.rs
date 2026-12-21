@@ -22,6 +22,7 @@
 
 pub(crate) mod audio;
 pub mod g2p;
+mod intonation;
 pub(crate) mod mastering;
 pub mod normalize_fa;
 pub(crate) mod runtime;
@@ -810,7 +811,10 @@ impl PocketEngine {
         };
         let mut pieces = Vec::with_capacity(chunks.len());
         for (chunk, end) in &chunks {
-            let audio = self.generate_chunk(chunk, 0, &pocket_settings)?;
+            let mut audio = self.generate_chunk(chunk, 0, &pocket_settings)?;
+            if *end == PieceEnd::FullStop {
+                intonation::settle(&mut audio, sample_rate, &pocket_settings.ending);
+            }
             pieces.push(RawPiece { audio, end: *end });
         }
         let audio = finish_speech(&pieces, sample_rate, speed, None);
@@ -850,6 +854,19 @@ impl PocketEngine {
             } else {
                 PieceEnd::Sentence
             };
+            // Only the last piece of a statement gets a falling contour. Keep
+            // the source punctuation: normalization folds an ellipsis into a dot.
+            let punctuation = if sentence_index + 1 == sentences.len() {
+                text
+            } else {
+                sentence
+            };
+            let sentence_end =
+                if sentence_end == PieceEnd::Sentence && intonation::full_stop(punctuation) {
+                    PieceEnd::FullStop
+                } else {
+                    sentence_end
+                };
             let clauses_fa = split_clauses(sentence);
             let windows = g2p_windows(sentence, settings.g2p_window_chars);
             let mut ph_words: Vec<String> = Vec::new();
