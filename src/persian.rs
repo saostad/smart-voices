@@ -62,6 +62,16 @@ fn predict(words: &[&str], i: usize) -> Option<String> {
             features.insert(format!("{}{w}", if j < i { '<' } else { '>' }));
         }
     }
+    // Same pair features as training/persian/train.py and Readly.
+    if i >= 2 {
+        features.insert(format!("[{} {}", words[i - 2], words[i - 1]));
+    }
+    if i + 2 < words.len() {
+        features.insert(format!("]{} {}", words[i + 1], words[i + 2]));
+    }
+    if i > 0 && i + 1 < words.len() {
+        features.insert(format!("={} {}", words[i - 1], words[i + 1]));
+    }
     if i == 0 {
         features.insert("^".into());
     }
@@ -378,6 +388,33 @@ fn vowel_hint(word: &str, base: &str) -> String {
     if ezafe { bind(result) } else { result }
 }
 
+// GE2PE sometimes returns "bisto" for two written words. Recover the
+// conjunction in place only if it fully explains the word count. Re-running
+// half a sentence here used to turn the country mesr into moserr.
+fn separate_numbers(fa: &[&str], ph: &mut Vec<String>) {
+    if ph.len() >= fa.len() {
+        return;
+    }
+    let mut repaired = Vec::with_capacity(fa.len());
+    for word in ph.iter() {
+        let i = repaired.len();
+        if fa.get(i + 1) == Some(&"و")
+            && crate::pocket::normalize_fa::number_prefix(fa[i])
+            && let Some(stem) = word.strip_suffix('o')
+            && !stem.is_empty()
+            && stem != "?"
+        {
+            repaired.push(stem.trim_end_matches('?').to_owned());
+            repaired.push("?o".into());
+        } else {
+            repaired.push(word.clone());
+        }
+    }
+    if repaired.len() == fa.len() {
+        *ph = repaired;
+    }
+}
+
 fn aligned(g: &mut G2p, s: &str) -> Result<(Vec<String>, Vec<usize>), EngineError> {
     let plain = basic(s);
     let fa = fa_words(&plain);
@@ -386,7 +423,8 @@ fn aligned(g: &mut G2p, s: &str) -> Result<(Vec<String>, Vec<usize>), EngineErro
     }
     let clean = clean_sentence_for_g2p(&plain);
     let text = translate_phonemes(&g.phonemise(&clean)?);
-    let ph = dedupe_repeats(&fa, text.split_whitespace().map(str::to_owned).collect());
+    let mut ph = dedupe_repeats(&fa, text.split_whitespace().map(str::to_owned).collect());
+    separate_numbers(&fa, &mut ph);
     if let Some(counts) = align_words(&fa, &ph) {
         return Ok(apply_overrides(&fa, &ph, &counts, &|word| {
             crate::latin_fa::phoneme_overrides().get(word).cloned()
@@ -413,66 +451,96 @@ fn aligned(g: &mut G2p, s: &str) -> Result<(Vec<String>, Vec<usize>), EngineErro
     Ok((a, ca))
 }
 
-pub fn pronounce(g: &mut G2p, window: &str) -> Result<(Vec<String>, Vec<usize>), EngineError> {
-    let marked: Vec<_> = fa_words(window)
-        .into_iter()
+type Reading = (Vec<String>, Vec<usize>);
+
+pub fn pronounce(g: &mut G2p, window: &str) -> Result<Reading, EngineError> {
+    pronounce_windows(g, &[window.to_owned()])?
+        .pop()
+        .ok_or_else(|| EngineError::PocketData("Missing Persian pronunciation window.".into()))
+}
+
+// Keep the model's bounded input, but resolve names and homographs once
+// for the whole sentence, even when a window cuts through a name.
+pub(crate) fn pronounce_windows(
+    g: &mut G2p,
+    windows: &[String],
+) -> Result<Vec<Reading>, EngineError> {
+    let parts: Vec<_> = windows.iter().map(|w| fa_words(w)).collect();
+    let marked: Vec<_> = parts
+        .iter()
+        .flatten()
         .map(|w| w.trim_matches(|c| !is_persian_letter(c) && !diacritic(c)))
         .collect();
     let clean: Vec<_> = marked.iter().map(|w| basic(w)).collect();
     let words: Vec<_> = clean.iter().map(String::as_str).collect();
+    // Window boundaries are artificial. Actual clause boundaries still
+    // separate phrases ("برد، کوپر" need not be the person's name).
+    let collect = |request: &Request| {
+        let mut result = Vec::new();
+        for (i, word) in parts.iter().flatten().enumerate() {
+            if word.ends_with(['،', '؛', ':', ',', '.', '!', '؟', '?']) || i + 1 == words.len() {
+                result.extend(hints(request, &words[result.len()..=i]));
+            }
+        }
+        result
+    };
     let fixed = REQUEST.with(|req| -> Result<_, EngineError> {
         if let Some(r) = req.borrow().as_ref() {
-            return Ok(hints(r, &words));
+            return Ok(collect(r));
         }
         let path = crate::settings::settings_path()
             .ok_or_else(|| EngineError::PocketData("Cannot locate the settings folder.".into()))?
             .with_file_name(FILE);
         let dict = Dictionary::load(&path).map_err(EngineError::PocketData)?;
-        Ok(hints(
-            &Request {
-                dict,
-                ..Default::default()
-            },
-            &words,
-        ))
+        Ok(collect(&Request {
+            dict,
+            ..Default::default()
+        }))
     })?;
-    let (ph, counts) = aligned(g, window)?;
-    if counts.len() != words.len() || counts.iter().sum::<usize>() != ph.len() {
-        eprintln!("error: Persian G2P returned incompatible word boundaries");
-        return Err(EngineError::PocketData(
-            "Cannot align this Persian sentence. Check its spacing.".into(),
-        ));
-    }
-    let mut out = Vec::new();
-    let mut sizes = Vec::new();
-    let mut at = 0;
-    for (i, &n) in counts.iter().enumerate() {
-        let group = &ph[at..at + n];
-        at += n;
-        let prediction = fixed[i].clone().or_else(|| {
-            predict(&words, i).map(|p| {
-                if group.last().is_some_and(|q| q.ends_with('1')) {
-                    bind(p)
-                } else {
-                    p
-                }
-            })
-        });
-        if marked[i].chars().any(diacritic) {
-            out.push(vowel_hint(
-                marked[i],
-                &prediction.unwrap_or_else(|| group.join("")),
+    let mut readings = Vec::with_capacity(windows.len());
+    let mut offset = 0;
+    for (window, part) in windows.iter().zip(parts) {
+        let (ph, counts) = aligned(g, window)?;
+        if counts.len() != part.len() || counts.iter().sum::<usize>() != ph.len() {
+            eprintln!("error: Persian G2P returned incompatible word boundaries");
+            return Err(EngineError::PocketData(
+                "Cannot align this Persian sentence. Check its spacing.".into(),
             ));
-        } else if let Some(p) = prediction {
-            out.push(p)
-        } else {
-            out.extend_from_slice(group);
-            sizes.push(n);
-            continue;
         }
-        sizes.push(1);
+        let mut out = Vec::new();
+        let mut sizes = Vec::new();
+        let mut at = 0;
+        for (local, &n) in counts.iter().enumerate() {
+            let i = offset + local;
+            let group = &ph[at..at + n];
+            at += n;
+            let prediction = fixed[i].clone().or_else(|| {
+                predict(&words, i).map(|p| {
+                    if group.last().is_some_and(|q| q.ends_with('1')) {
+                        bind(p)
+                    } else {
+                        p
+                    }
+                })
+            });
+            if marked[i].chars().any(diacritic) {
+                out.push(vowel_hint(
+                    marked[i],
+                    &prediction.unwrap_or_else(|| group.join("")),
+                ));
+            } else if let Some(p) = prediction {
+                out.push(p)
+            } else {
+                out.extend_from_slice(group);
+                sizes.push(n);
+                continue;
+            }
+            sizes.push(1);
+        }
+        offset += part.len();
+        readings.push((out, sizes));
     }
-    Ok((out, sizes))
+    Ok(readings)
 }
 
 #[cfg(test)]
@@ -506,6 +574,42 @@ mod tests {
         assert_eq!(
             hints(&radio, &["رادیو", "درنا"])[1].as_deref(),
             Some("dornA")
+        );
+    }
+
+    #[test]
+    fn joined_number_preserves_following_phones() {
+        let mut phones = vec!["bisto".into(), "SeS".into(), "mesr".into()];
+        separate_numbers(&["بیست", "و", "شش", "مصر"], &mut phones);
+        assert_eq!(phones, ["bist", "?o", "SeS", "mesr"]);
+        let mut unrelated = vec!["to".into(), "man".into()];
+        separate_numbers(&["تو", "و", "من"], &mut unrelated);
+        assert_eq!(unrelated, ["to", "man"]);
+    }
+
+    #[test]
+    fn disambiguates_news_without_changing_other_meanings() {
+        for (sentence, key, expected) in [
+            ("پایان جنگ فرسایشی", "جنگ", "jang"),
+            ("جنگ شادی برای کودکان", "جنگ", "jong"),
+            ("گفتگو با مصر برای صلح", "مصر", "mesr"),
+            ("بر نظر خود مصر است", "مصر", "moserr"),
+            ("کار را از سر خواهد گرفت", "سر", "sar"),
+        ] {
+            let words: Vec<_> = sentence.split_whitespace().collect();
+            let i = words.iter().position(|w| *w == key).unwrap();
+            assert_eq!(predict(&words, i).as_deref(), Some(expected), "{sentence}");
+        }
+        assert_eq!(
+            hints(
+                &Request::default(),
+                &["برد", "کوپر", "در", "گرو", "آیزنکوت"]
+            ),
+            ["brad", "kuper", "dar", "gerove1", "?Ayzenkut"].map(|v| Some(v.into()))
+        );
+        assert_eq!(
+            hints(&Request::default(), &["بازی", "را", "برد"]),
+            [None, None, None]
         );
     }
 

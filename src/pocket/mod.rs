@@ -871,11 +871,10 @@ impl PocketEngine {
             let windows = g2p_windows(sentence, settings.g2p_window_chars);
             let mut ph_words: Vec<String> = Vec::new();
             let mut counts: Vec<usize> = Vec::new();
-            for window in &windows {
-                let (ph, ct) = crate::persian::pronounce(
-                    self.g2p.as_mut().expect("v2 pronunciation model"),
-                    window,
-                )?;
+            for (ph, ct) in crate::persian::pronounce_windows(
+                self.g2p.as_mut().expect("v2 pronunciation model"),
+                &windows,
+            )? {
                 ph_words.extend(ph);
                 counts.extend(ct);
             }

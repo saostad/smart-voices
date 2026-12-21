@@ -123,6 +123,13 @@ const JOIN: &str = " و ";
 /// Above this many digits a run is read one digit at a time.
 const MAX_NUMBER_DIGITS: usize = 12;
 
+pub(crate) fn number_prefix(word: &str) -> bool {
+    !word.is_empty()
+        && (TENS.contains(&word)
+            || HUNDREDS.contains(&word)
+            || SCALES.iter().any(|(_, scale)| word == *scale))
+}
+
 fn under_thousand(mut n: u64) -> String {
     let mut parts: Vec<&str> = Vec::new();
     if n >= 100 {

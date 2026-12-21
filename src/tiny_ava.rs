@@ -742,7 +742,9 @@ impl TinyAvaEngine {
         let with_mark = ensure_terminal_mark(text);
         let mut items = Vec::new();
         let mut stress_state = StressState::default();
-        for window in g2p_windows(&with_mark, G2P_WINDOW_CHARS) {
+        let windows = g2p_windows(&with_mark, G2P_WINDOW_CHARS);
+        let readings = crate::persian::pronounce_windows(&mut self.g2p, &windows)?;
+        for (window, (final_ph, new_counts)) in windows.into_iter().zip(readings) {
             let clean = clean_sentence_for_g2p(&window);
             if clean.trim().is_empty() {
                 for (is_punct, piece) in split_punct_chunks(&window) {
@@ -753,7 +755,6 @@ impl TinyAvaEngine {
                 }
                 continue;
             }
-            let (final_ph, new_counts) = crate::persian::pronounce(&mut self.g2p, &window)?;
             items.extend(attach_window_items(
                 &window,
                 &final_ph,

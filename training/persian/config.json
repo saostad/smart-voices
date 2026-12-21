@@ -1,5 +1,6 @@
 {
-  "version": "dorna-g2p-1",
+  "version": "dorna-g2p-2",
+  "bag_weight": 0.75,
   "revision": "21b189a76c15e9a899e9606c6a909d30e9dc4596",
   "sha256": {
     "train": "dfff7621876a2e335e065d80744b8ea2e839d309efb120bf0665c3f666231e03",

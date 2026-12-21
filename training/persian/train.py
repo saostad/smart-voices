@@ -35,6 +35,14 @@ def features(tokens, i, radius):
         yield "*" + tokens[j]
         if abs(i-j) == 1:
             yield ("<" if j < i else ">") + tokens[j]
+    # Adjacent pairs distinguish phrases even when either word alone
+    # is ambiguous. Keep these keys in sync with both inference clients.
+    if i >= 2:
+        yield "[" + tokens[i-2] + " " + tokens[i-1]
+    if i+2 < len(tokens):
+        yield "]" + tokens[i+1] + " " + tokens[i+2]
+    if 0 < i < len(tokens)-1:
+        yield "=" + tokens[i-1] + " " + tokens[i+1]
     if i == 0:
         yield "^"
     if i + 1 == len(tokens):
@@ -58,7 +66,8 @@ def build(rows, config):
             if sum(c[k] for k in labels) >= config["min_feature_count"]:
                 # Center over readings: a context absent for every class has no vote.
                 logp = [math.log((c[k]+alpha)/(counts[k]+2*alpha)) for k in labels]
-                x[f] = [round(p-min(logp), 3) for p in logp]
+                weight = config["bag_weight"] if f.startswith("*") else 1.0
+                x[f] = [round(weight * (p - min(logp)), 3) for p in logp]
         model[word] = {"labels": labels, "prior": [round(math.log(counts[k]), 3) for k in labels],
                        "features": x}
     return model
