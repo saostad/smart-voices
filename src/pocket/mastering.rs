@@ -275,7 +275,7 @@ fn apply_compressor(samples: &[f32], sample_rate: u32) -> Vec<f32> {
 /// (no extra samples); the final clamp guarantees the ceiling against float
 /// error. The look-ahead peak is a sliding-window maximum over
 /// [n, n + look-ahead] with a monotonic deque, O(n).
-fn apply_limiter(samples: &[f32], sample_rate: u32) -> Vec<f32> {
+pub(super) fn apply_limiter(samples: &[f32], sample_rate: u32) -> Vec<f32> {
     if samples.is_empty() {
         return Vec::new();
     }

@@ -844,7 +844,13 @@ impl TinyAvaEngine {
             }
         }
 
-        let audio = finish_speech_gentle(&raw_pieces, SAMPLE_RATE, resample_speed, None);
+        let audio = finish_speech_gentle(
+            &raw_pieces,
+            SAMPLE_RATE,
+            resample_speed,
+            None,
+            &crate::pocket::settings::current_settings(),
+        );
         if audio.is_empty() {
             return Err(EngineError::NoAudio(text.to_string()));
         }

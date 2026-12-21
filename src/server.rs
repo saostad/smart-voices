@@ -221,6 +221,12 @@ fn request_settings(defaults: &Settings, request: &Speak) -> Result<Settings, Ap
         .map_err(|_| ApiError::bad("Unknown voice; see /v1/capabilities for valid Persian and configured English model voice ids"))?;
         }
     }
+    // Dorna keeps dry takes and applies its own adjustable mix. Only the
+    // current request opts out, so the next reader on this worker stays clean.
+    if request.persian_profile.as_deref() == Some("radio") {
+        settings.pocket.noise_db = 0.;
+        settings.pocket.presence_db = 0.;
+    }
     Ok(settings)
 }
 impl Synthesizer for Native {
@@ -1852,6 +1858,47 @@ mod tests {
         let get = fixture.request("GET", "/v1/settings", "");
         assert!(get.contains(r#""speed":1.5"#), "{get}");
     }
+    #[test]
+    fn radio_gets_the_original_take_without_disabling_the_reader() {
+        let defaults = Settings::default();
+        let audio_settings = |json: &str| {
+            let request: Speak = serde_json::from_str(json).unwrap();
+            let mix = request_settings(&defaults, &request).unwrap().pocket;
+            (mix.noise_db, mix.presence_db)
+        };
+        assert_eq!(
+            audio_settings(r#"{"text":"سلام","persianProfile":"radio"}"#),
+            (0., 0.)
+        );
+        assert_eq!(audio_settings(r#"{"text":"سلام"}"#), (8., 2.5));
+        let fixture = ControlFixture::new("voice_mix", None);
+        for (key, value) in [
+            ("noise_db", 16),
+            ("noise_floor_db", -10),
+            ("presence_db", -1),
+        ] {
+            let patch = format!(r#"{{"pocket.{key}":{value}}}"#);
+            assert!(
+                fixture
+                    .request("PATCH", "/v1/settings", &patch)
+                    .starts_with("HTTP/1.1 400")
+            );
+        }
+        let patch = r#"{"pocket.noise_db":6,"pocket.presence_db":2.0}"#;
+        assert!(
+            fixture
+                .request("PATCH", "/v1/settings", patch)
+                .starts_with("HTTP/1.1 200")
+        );
+        assert_eq!(
+            Settings::load(&fixture.dir.join("settings.toml"))
+                .0
+                .pocket
+                .noise_db,
+            6.
+        );
+    }
+
     #[test]
     fn full_stop_settings_refresh_cached_persian_recordings() {
         let fixture = ControlFixture::new("persian_ending", None);

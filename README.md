@@ -320,6 +320,13 @@ rate makes it drop words.
 | `pitch_floor_hz` | 100 | Lowest pitch to track for statement endings (60–180 Hz). |
 | `pitch_ceiling_hz` | 400 | Highest pitch to track (200–600 Hz). |
 | `voicing_threshold` | 0.63 | Minimum normalized correlation for a voiced frame (0.5–1). |
+| `noise_db` | 8 | Maximum noise reduction in dB (0–15). |
+| `noise_floor_db` | -34 | Noise ceiling in dBFS at the radio reference level (-65 to -30). |
+| `presence_db` | 2.5 | Speech clarity in dB (0–5). |
+
+Tiny Ava, Pocket and Pocket v2 apply the same speech cleanup as Readly. Set both noise reduction
+and clarity to zero to bypass it. Requests with `persianProfile: "radio"` supply the
+original take to Dorna, which applies the mix once before adding music.
 
 Pocket v2 applies the contour only at full stops and keeps the original duration.
 Questions, commas and already low endings keep their original inflection.

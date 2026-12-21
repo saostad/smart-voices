@@ -28,6 +28,7 @@ pub mod normalize_fa;
 pub(crate) mod runtime;
 pub mod sentencepiece;
 pub mod settings;
+mod studio;
 pub(crate) mod text;
 pub mod text_v2;
 
@@ -817,7 +818,7 @@ impl PocketEngine {
             }
             pieces.push(RawPiece { audio, end: *end });
         }
-        let audio = finish_speech(&pieces, sample_rate, speed, None);
+        let audio = finish_speech(&pieces, sample_rate, speed, None, Some(&pocket_settings));
         if audio.is_empty() {
             return Err(EngineError::NoAudio(text));
         }

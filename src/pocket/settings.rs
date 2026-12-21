@@ -23,6 +23,10 @@ pub struct PocketSettings {
     /// Pocket v2 declarative sentence endings.
     #[serde(flatten)]
     pub ending: EndingSettings,
+    /// Speech cleanup shared with Readly and Dorna Radio.
+    pub noise_db: f64,
+    pub noise_floor_db: f64,
+    pub presence_db: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,6 +62,9 @@ impl Default for PocketSettings {
             frames_after_eos: 0,
             g2p_window_chars: 120,
             ending: EndingSettings::default(),
+            noise_db: 8.0,
+            noise_floor_db: -34.0,
+            presence_db: 2.5,
         }
     }
 }
@@ -87,6 +94,15 @@ impl PocketSettings {
         }
         if !(40..=1000).contains(&self.g2p_window_chars) {
             return Err("pocket.g2p_window_chars must be between 40 and 1000".into());
+        }
+        for (name, value, min, max) in [
+            ("noise_db", self.noise_db, 0., 15.),
+            ("noise_floor_db", self.noise_floor_db, -65., -30.),
+            ("presence_db", self.presence_db, 0., 5.),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Err(format!("pocket.{name} must be between {min} and {max}"));
+            }
         }
         let ending = &self.ending;
         if !(0.0..=6.0).contains(&ending.sentence_fall_semitones) {

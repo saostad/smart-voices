@@ -163,8 +163,9 @@ pub(crate) fn finish_speech(
     sample_rate: u32,
     speed: f32,
     on_piece: OnPiece<'_>,
+    studio: Option<&super::settings::PocketSettings>,
 ) -> Vec<f32> {
-    finish_speech_with(pieces, sample_rate, speed, on_piece, STANDARD_CHAIN)
+    finish_speech_with(pieces, sample_rate, speed, on_piece, STANDARD_CHAIN, studio)
 }
 
 /// Gentle variant of [`finish_speech`] for Tiny Ava (relative silence trim +
@@ -174,8 +175,16 @@ pub(crate) fn finish_speech_gentle(
     sample_rate: u32,
     speed: f32,
     on_piece: OnPiece<'_>,
+    studio: &super::settings::PocketSettings,
 ) -> Vec<f32> {
-    finish_speech_with(pieces, sample_rate, speed, on_piece, GENTLE_CHAIN)
+    finish_speech_with(
+        pieces,
+        sample_rate,
+        speed,
+        on_piece,
+        GENTLE_CHAIN,
+        Some(studio),
+    )
 }
 
 fn finish_speech_with(
@@ -184,6 +193,7 @@ fn finish_speech_with(
     speed: f32,
     mut on_piece: OnPiece<'_>,
     chain: FinishChain,
+    studio: Option<&super::settings::PocketSettings>,
 ) -> Vec<f32> {
     let pause_len = |ms: u64| (ms as f64 / 1000.0 * f64::from(sample_rate)) as usize;
     let mut out: Vec<f32> = Vec::new();
@@ -220,7 +230,10 @@ fn finish_speech_with(
         } else {
             master_chunk(&piece, sample_rate)
         };
-        finished.push(piece);
+        finished.push(match studio {
+            Some(settings) => super::studio::process(piece, sample_rate, settings),
+            None => piece,
+        });
     }
     let mid_keep = (TRIM_KEEP_MID_MS as f64 / 1000.0 * f64::from(sample_rate)).round() as usize;
     let mid_after_speed = if speed.is_finite() && speed > 0.0 {
@@ -354,7 +367,7 @@ mod tests {
         ];
         let mut emitted: Vec<Vec<f32>> = Vec::new();
         let mut emit = |part: &[f32]| emitted.push(part.to_vec());
-        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit));
+        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit), None);
         // Trim keeps per boundary (mastering and speed 1.0 keep lengths):
         // first start 120 ms; sentence cut sides 120 ms; clause cut sides
         // 60 ms; the last piece ends Mid, so its outer end keeps 120 ms
@@ -397,7 +410,7 @@ mod tests {
         ];
         let mut emitted: Vec<Vec<f32>> = Vec::new();
         let mut emit = |part: &[f32]| emitted.push(part.to_vec());
-        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit));
+        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit), None);
         // 25 ms (600 samples) shorter than the butt join, no pause.
         assert_eq!(audio.len(), 4_800 + 4_800 - 600);
         assert_eq!(audio, emitted.concat());
@@ -434,7 +447,7 @@ mod tests {
                 end: PieceEnd::Sentence,
             },
         ];
-        let audio = finish_speech(&pieces, sample_rate, 1.0, None);
+        let audio = finish_speech(&pieces, sample_rate, 1.0, None, None);
         assert_eq!(audio.len(), 20 - 10);
     }
 
@@ -457,7 +470,7 @@ mod tests {
         ];
         let mut emitted: Vec<Vec<f32>> = Vec::new();
         let mut emit = |part: &[f32]| emitted.push(part.to_vec());
-        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit));
+        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit), None);
         // Incoming overlap to the middle piece is 600; its outgoing
         // overlap shrinks to 700 - 600 = 100 so the two never overlap
         // each other. Total is the sum minus the overlaps actually used.
@@ -469,7 +482,7 @@ mod tests {
     fn finish_speech_single_clause_piece_keeps_60_ms_at_end() {
         let sample_rate = 24_000u32;
         let pieces = [blip_piece(5_000, PieceEnd::Clause)];
-        let audio = finish_speech(&pieces, sample_rate, 1.0, None);
+        let audio = finish_speech(&pieces, sample_rate, 1.0, None, None);
         // Start keeps 120 ms, the clause end keeps 60 ms.
         assert_eq!(audio.len(), 2_880 + 1 + 1_440);
     }
