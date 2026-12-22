@@ -889,7 +889,14 @@ impl PocketEngine {
                 pieces.push(RawPiece { audio, end });
             }
         }
-        let audio = finish_speech(&pieces, sample_rate, speed, on_piece, Some(pocket_settings));
+        let audio = finish_speech(
+            &pieces,
+            sample_rate,
+            speed,
+            on_piece,
+            self.config.is_v2(),
+            Some(pocket_settings),
+        );
         if audio.is_empty() {
             return Err(EngineError::NoAudio(text));
         }

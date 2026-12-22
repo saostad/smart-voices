@@ -147,7 +147,8 @@ pub(crate) type OnPiece<'a> = Option<&'a mut dyn FnMut(&[f32])>;
 /// piece's start keeps [`TRIM_KEEP_MS`]; the last piece's end keeps
 /// [`TRIM_KEEP_CLAUSE_MS`] for a clause end and [`TRIM_KEEP_MS`] otherwise;
 /// cut sides keep [`trim_keep_ms`] of their boundary), then speed, then
-/// [`master_chunk`]; between pieces, the boundary's pause
+/// gentle mastering on Pocket v2 or [`master_chunk`] on v1. Between
+/// pieces, insert the boundary's pause
 /// ([`pause_after_ms`], none mid-sentence). At a mid-sentence boundary the
 /// kept silences are overlap-added instead of butt-joined: the previous
 /// piece's last `n` samples fade out while the next piece's first `n`
@@ -163,9 +164,16 @@ pub(crate) fn finish_speech(
     sample_rate: u32,
     speed: f32,
     on_piece: OnPiece<'_>,
+    pocket_v2: bool,
     studio: Option<&super::settings::PocketSettings>,
 ) -> Vec<f32> {
-    finish_speech_with(pieces, sample_rate, speed, on_piece, STANDARD_CHAIN, studio)
+    // Keep Pocket's trims, punctuation and joins. The v1 compressor makes
+    // v2's quiet breath at the end of a word as prominent as another syllable.
+    let chain = FinishChain {
+        gentle_master: pocket_v2,
+        ..STANDARD_CHAIN
+    };
+    finish_speech_with(pieces, sample_rate, speed, on_piece, chain, studio)
 }
 
 /// Gentle variant of [`finish_speech`] for Tiny Ava (relative silence trim +
@@ -358,6 +366,41 @@ mod tests {
     }
 
     #[test]
+    fn pocket_v2_keeps_soft_endings_quiet_and_final_consonants_intact() {
+        // A sustained vowel, a soft residual, then a short unvoiced release.
+        // Keep the first/last sample above the trim threshold for exact timing.
+        let rate = 24_000;
+        let mut signal = (0..12_000)
+            .map(|i| {
+                let level = if i < 9600 { 0.15 } else { 0.003 };
+                level * (std::f32::consts::TAU * i as f32 / 120.).cos()
+            })
+            .collect::<Vec<_>>();
+        for v in signal[11_760..].chunks_mut(2) {
+            v.copy_from_slice(&[0.025, -0.025]);
+        }
+        let pieces = [RawPiece {
+            audio: signal.clone(),
+            end: PieceEnd::FullStop,
+        }];
+        let mut streamed = Vec::new();
+        let mut emit = |part: &[f32]| streamed.extend_from_slice(part);
+        let audio = finish_speech(&pieces, rate, 1.0, Some(&mut emit), true, None);
+        assert_eq!(audio.len(), signal.len());
+        assert_eq!(streamed, audio);
+        let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+        let tail = rms(&audio[10_560..11_760]);
+        assert!(
+            tail < rms(&audio[2_400..9_600]) * 0.025,
+            "soft ending amplified: {tail}"
+        );
+        assert!(rms(&audio[11_760..]) > tail * 4., "final consonant lost");
+        assert!(audio == master_chunk_gentle(&signal, rate));
+        let legacy = finish_speech(&pieces, rate, 1.0, None, false, None);
+        assert!(legacy == master_chunk(&signal, rate));
+    }
+
+    #[test]
     fn finish_speech_applies_pause_rules_per_boundary() {
         let sample_rate = 24_000u32;
         let pieces = [
@@ -367,7 +410,7 @@ mod tests {
         ];
         let mut emitted: Vec<Vec<f32>> = Vec::new();
         let mut emit = |part: &[f32]| emitted.push(part.to_vec());
-        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit), None);
+        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit), true, None);
         // Trim keeps per boundary (mastering and speed 1.0 keep lengths):
         // first start 120 ms; sentence cut sides 120 ms; clause cut sides
         // 60 ms; the last piece ends Mid, so its outer end keeps 120 ms
@@ -410,7 +453,7 @@ mod tests {
         ];
         let mut emitted: Vec<Vec<f32>> = Vec::new();
         let mut emit = |part: &[f32]| emitted.push(part.to_vec());
-        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit), None);
+        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit), true, None);
         // 25 ms (600 samples) shorter than the butt join, no pause.
         assert_eq!(audio.len(), 4_800 + 4_800 - 600);
         assert_eq!(audio, emitted.concat());
@@ -447,7 +490,7 @@ mod tests {
                 end: PieceEnd::Sentence,
             },
         ];
-        let audio = finish_speech(&pieces, sample_rate, 1.0, None, None);
+        let audio = finish_speech(&pieces, sample_rate, 1.0, None, true, None);
         assert_eq!(audio.len(), 20 - 10);
     }
 
@@ -470,7 +513,7 @@ mod tests {
         ];
         let mut emitted: Vec<Vec<f32>> = Vec::new();
         let mut emit = |part: &[f32]| emitted.push(part.to_vec());
-        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit), None);
+        let audio = finish_speech(&pieces, sample_rate, 1.0, Some(&mut emit), true, None);
         // Incoming overlap to the middle piece is 600; its outgoing
         // overlap shrinks to 700 - 600 = 100 so the two never overlap
         // each other. Total is the sum minus the overlaps actually used.
@@ -482,7 +525,7 @@ mod tests {
     fn finish_speech_single_clause_piece_keeps_60_ms_at_end() {
         let sample_rate = 24_000u32;
         let pieces = [blip_piece(5_000, PieceEnd::Clause)];
-        let audio = finish_speech(&pieces, sample_rate, 1.0, None, None);
+        let audio = finish_speech(&pieces, sample_rate, 1.0, None, true, None);
         // Start keeps 120 ms, the clause end keeps 60 ms.
         assert_eq!(audio.len(), 2_880 + 1 + 1_440);
     }
