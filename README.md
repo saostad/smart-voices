@@ -16,13 +16,16 @@ ever leaves it.
 
 Get the latest build from the
 [Releases page](https://github.com/saostad/smart-voices/releases/latest).
-Every push to `main` publishes a new release with
-`smart-voices-windows-x86_64-setup.exe`, a Windows installer that adds Smart
-Voices to the Start menu and to Apps & features for uninstalling. It isn't
-code-signed, so SmartScreen may warn: click More info → Run anyway.
+Every push to `main` publishes a new release with:
 
-There are no macOS or Linux downloads; on those systems,
-[build from source](#building-from-source).
+- Windows: `smart-voices-windows-x86_64-setup.exe` — an installer that adds
+  Smart Voices to the Start menu and to Apps & features for uninstalling. It
+  isn't code-signed, so SmartScreen may warn: click More info → Run anyway.
+- macOS (Apple Silicon): `smart-voices-macos-arm64.dmg` — open it and drag
+  Smart Voices into Applications. The app is signed but not notarized by
+  Apple, so the first time right-click it and choose Open.
+
+There is no Linux download; [build from source](#building-from-source) there.
 
 On first launch the app sits in your tray (menu bar on macOS). The first
 reading downloads the voice model (see sizes below), then plays.
@@ -207,9 +210,11 @@ with the "Smart Voices Code Signing" certificate from your keychain (override
 the name with `SMART_VOICES_SIGN_IDENTITY`). Every build signed with the same
 certificate keeps its macOS permissions and menu bar setting; without it the
 script warns and falls back to an ad-hoc signature, and
-`SMART_VOICES_REQUIRE_SIGNING=1` makes that an error.
+`SMART_VOICES_REQUIRE_SIGNING=1` makes that an error. CI imports the same
+certificate from the `MACOS_SIGNING_P12` and `MACOS_SIGNING_P12_PASSWORD`
+repository secrets.
 
-Bundles take their version from the newest release tag in the checkout's
+Local bundles take their version from the newest release tag in the checkout's
 history (`git pull` brings new tags), stamped into `Cargo.toml` for the build
 only. Without a tag the script warns and uses the `Cargo.toml` version.
 

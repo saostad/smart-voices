@@ -1,7 +1,9 @@
 name: Build and Release
 
-# Every push and pull request builds and tests on Windows, the only platform with
-# published downloads. Every push to main also publishes a release.
+# Every push and pull request builds and tests on Windows and macOS. Every push to
+# main also publishes a release with both downloads. Linux builds from source.
+# Karaoke's scripts/dorna_update.py installs smart-voices-macos-arm64.dmg from the
+# latest release, so don't drop or rename it without changing that script.
 on:
   push:
     branches: [main]
@@ -16,7 +18,14 @@ concurrency:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    env:
+      # Keep the app running on macOS 14 even though it builds on 15.
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@v4
 
@@ -30,7 +39,7 @@ jobs:
 
       # Releases are numbered MAJOR.RUN.0 (e.g. 2.21.0): the major version from
       # Cargo.toml plus this workflow's run number. Stamp it into Cargo.toml after
-      # the cache restore so the binary and the installer carry the same version.
+      # the cache restore so the binary and every package carry the same version.
       - name: Stamp version
         shell: bash
         run: |
@@ -54,7 +63,8 @@ jobs:
       # forced-include define doesn't help. MSVC has no unistd.h, endian.h or
       # getopt.h to include_next, so rewrite the check to 0 in the fetched crate
       # sources (espeak-rs-sys copies them into its build dir).
-      - name: Patch espeak-ng compat headers for MSVC
+      - name: Patch espeak-ng compat headers for MSVC (Windows)
+        if: runner.os == 'Windows'
         shell: bash
         run: |
           cargo fetch
@@ -103,6 +113,7 @@ jobs:
         run: cargo build --release
 
       - name: Verify Windows executable icon
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           Add-Type @'
@@ -118,7 +129,8 @@ jobs:
           if ($count -lt 1) { throw "smart-voices.exe has no embedded application icon" }
           Write-Host "Verified $count embedded application icon(s) in smart-voices.exe"
 
-      - name: Package
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -128,6 +140,41 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target\installer\smart-voices-windows-x86_64-setup.exe dist\
+
+      # Every macOS build is signed with the same certificate so the OS keeps
+      # treating updates as the same app. Fork pull requests get no secrets and
+      # fall back to ad-hoc signing; pushes require the certificate.
+      - name: Import signing certificate (macOS)
+        if: runner.os == 'macOS'
+        env:
+          MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_SIGNING_P12" ]; then
+            echo "::warning::MACOS_SIGNING_P12 secret unavailable; this build will be ad-hoc signed"
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          printf '%s' "$MACOS_SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$KEYCHAIN" -P "$MACOS_SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          security find-identity -p codesigning "$KEYCHAIN"
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        env:
+          SMART_VOICES_REQUIRE_SIGNING: ${{ github.event_name == 'push' && '1' || '0' }}
+        run: |
+          scripts/bundle-macos.sh
+          scripts/package-dmg.sh
+          mkdir -p dist
+          cp target/smart-voices-macos-arm64.dmg dist/
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -161,11 +208,13 @@ jobs:
           TAG="v${VERSION}"
           gh release create "$TAG" \
             dist/smart-voices-windows-x86_64-setup.exe \
+            dist/smart-voices-macos-arm64.dmg \
             --target "${{ github.sha }}" \
             --title "Smart Voices ${VERSION}" \
             --notes "Automated build from main (${{ github.sha }}).
 
-          Download \`smart-voices-windows-x86_64-setup.exe\` and run it. Windows SmartScreen may warn because the installer isn't code-signed: click More info → Run anyway.
+          - **Windows:** download \`smart-voices-windows-x86_64-setup.exe\` and run it. Windows SmartScreen may warn because the installer isn't code-signed: click More info → Run anyway.
+          - **macOS (Apple Silicon):** download \`smart-voices-macos-arm64.dmg\`, open it, drag Smart Voices into Applications, then right-click the app and choose Open the first time (the app is signed but not notarized by Apple).
 
           The first reading downloads the voice model (~350 MB, once)."
 

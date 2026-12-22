@@ -10,8 +10,9 @@ APP="$ROOT_DIR/target/Smart Voices.app"
 # Sign with one fixed certificate so macOS sees every build as the same app
 # (menu bar visibility, Accessibility and other permissions survive updates).
 # An ad-hoc signature changes with every build. The identity must be in a
-# keychain (normally the login keychain). SMART_VOICES_REQUIRE_SIGNING=1 turns
-# a missing identity into an error instead of an ad-hoc fallback.
+# keychain: locally the login keychain, in CI it comes from the
+# MACOS_SIGNING_P12 secret. SMART_VOICES_REQUIRE_SIGNING=1 turns a missing
+# identity into an error instead of an ad-hoc fallback.
 SIGN_IDENTITY="${SMART_VOICES_SIGN_IDENTITY:-Smart Voices Code Signing}"
 if ! security find-identity -p codesigning | grep -qF "\"$SIGN_IDENTITY\""; then
   if [ "${SMART_VOICES_REQUIRE_SIGNING:-0}" = "1" ]; then
@@ -22,15 +23,18 @@ if ! security find-identity -p codesigning | grep -qF "\"$SIGN_IDENTITY\""; then
   SIGN_IDENTITY="-"
 fi
 
-# Carry the version of the newest release tag in this checkout's history.
+# Local builds carry the version of the newest release tag in this checkout's
+# history. CI stamps its own release number into Cargo.toml before calling this.
 VERSION="$CARGO_VERSION"
-TAG="$(git -C "$ROOT_DIR" for-each-ref --merged=HEAD --sort=-v:refname --count=1 \
-  --format='%(refname:strip=2)' 'refs/tags/v[0-9]*')" || TAG=""
-if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  VERSION="${TAG#v}"
-  echo "Version $VERSION from release tag $TAG ($(git -C "$ROOT_DIR" rev-list --count "$TAG..HEAD") commits since)"
-else
-  echo "warn: fallback: true, attempted=version_from_release_tag, reason=no_usable_tag (found \"$TAG\"; try git fetch --tags), taken=cargo_toml_version $CARGO_VERSION" >&2
+if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
+  TAG="$(git -C "$ROOT_DIR" for-each-ref --merged=HEAD --sort=-v:refname --count=1 \
+    --format='%(refname:strip=2)' 'refs/tags/v[0-9]*')" || TAG=""
+  if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    VERSION="${TAG#v}"
+    echo "Version $VERSION from release tag $TAG ($(git -C "$ROOT_DIR" rev-list --count "$TAG..HEAD") commits since)"
+  else
+    echo "warn: fallback: true, attempted=version_from_release_tag, reason=no_usable_tag (found \"$TAG\"; try git fetch --tags), taken=cargo_toml_version $CARGO_VERSION" >&2
+  fi
 fi
 
 # The binary reads its version from Cargo.toml, so stamp it for the build only
