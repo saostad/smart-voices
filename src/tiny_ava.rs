@@ -1,6 +1,6 @@
-//! Tiny Ava (Parisa) Persian TTS engine on ONNX Runtime.
+//! Tiny Ava v2 (Mana) Persian TTS engine on ONNX Runtime.
 //!
-//! Runs `tiny-ava-parisa.onnx` (~21.4 MB, 24 kHz mono) using the shared
+//! Runs `tiny-ava-v2.onnx` (~36 MB, 24 kHz mono) using the shared
 //! embedded `Homo-GE2PE` Persian G2P (`crate::pocket::g2p::G2p`), text
 //! normalization (`crate::pocket::text_v2`), and gentle mastering
 //! (`crate::pocket::audio::finish_speech_gentle`).
@@ -38,7 +38,7 @@ const SP_ID: i64 = 3;
 const UNK_ID: i64 = 4;
 const FIRST_PHONE_ID: i64 = 17;
 
-/// Exact 46-symbol vocabulary from `tiny-ava-parisa.json`.
+/// Persian symbols for the local phonemizer, mapped to bilingual IDs at inference.
 pub const SYMBOLS: [&str; 46] = [
     "<pad>", "<bos>", "<eos>", "<sp>", "<unk>", "،", ".", "؟", "!", "؛", ":", "«", "»", "(", ")",
     "—", "…", "p", "b", "t", "d", "k", "ɡ", "q", "ʔ", "f", "v", "s", "z", "ʃ", "ʒ", "x", "h", "tʃ",
@@ -714,20 +714,19 @@ fn split_items_to_budget(
     out
 }
 
-/// Loaded Tiny Ava (Parisa) Persian TTS engine on ONNX Runtime.
+/// Loaded Tiny Ava v2 (Mana) Persian TTS engine on ONNX Runtime.
 pub struct TinyAvaEngine {
-    bilingual: bool,
     session: Session,
     g2p: G2p,
 }
 
 impl TinyAvaEngine {
-    /// Load `tiny-ava-parisa.onnx` from `models_root/tiny-ava/` and the
+    /// Load `tiny-ava-v2.onnx` from `models_root/tiny-ava-v2/` and the
     /// embedded `Homo-GE2PE` Persian G2P model.
     #[cfg(not(dorna_mobile))]
     pub fn load(models_root: &Path) -> Result<Self, EngineError> {
-        let dir = models_root.join(PersianVoice::TinyAva.dir_name());
-        let file = dir.join(PersianVoice::TinyAva.model_file());
+        let dir = models_root.join(PersianVoice::Mana.dir_name());
+        let file = dir.join(PersianVoice::Mana.model_file());
         Self::from_file(&file)
     }
 
@@ -747,11 +746,7 @@ impl TinyAvaEngine {
             .commit_from_file(&file)
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir, err.to_string()))?;
         let g2p = G2p::load()?;
-        Ok(Self {
-            session,
-            g2p,
-            bilingual: path.ends_with("tiny-ava-v2.onnx"),
-        })
+        Ok(Self { session, g2p })
     }
 
     /// Output sample rate in Hz (24000).
@@ -802,11 +797,7 @@ impl TinyAvaEngine {
                 "tiny-ava token length {n} exceeds {MAX_TOKENS}"
             )));
         }
-        let (tokens, speaker) = if self.bilingual {
-            (tokens.iter().map(|&id| V2_IDS[id as usize]).collect(), MANA)
-        } else {
-            (tokens.to_vec(), 0)
-        };
+        let tokens = tokens.iter().map(|&id| V2_IDS[id as usize]).collect();
         let inputs: Vec<(Cow<'_, str>, SessionInputValue<'_>)> = vec![
             (
                 Cow::Borrowed("tokens"),
@@ -818,7 +809,7 @@ impl TinyAvaEngine {
             ),
             (
                 Cow::Borrowed("voice"),
-                tensor_i64(vec![1], vec![speaker])?.into(),
+                tensor_i64(vec![1], vec![MANA])?.into(),
             ),
             (
                 Cow::Borrowed("speed"),
@@ -1241,7 +1232,7 @@ mod tests {
         };
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(
-            matches!(err, EngineError::MissingModel(ref p) if p.ends_with("tiny-ava/tiny-ava-parisa.onnx")),
+            matches!(err, EngineError::MissingModel(ref p) if p.ends_with("tiny-ava-v2/tiny-ava-v2.onnx")),
             "{err:?}"
         );
     }

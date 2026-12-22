@@ -364,7 +364,7 @@ impl Default for Settings {
             resample_filter_zeros: 6,
             comparison_kbps: 192,
             model: ModelVariant::Fast,
-            persian_voice: PersianVoice::TinyAva,
+            persian_voice: PersianVoice::Mana,
             watch_clipboard: true,
             auto_read: true,
             unload_after_minutes: 15,
@@ -868,7 +868,7 @@ mod tests {
         assert!(err.is_none(), "unexpected error: {err:?}");
         assert_eq!(settings.voice, "bm_lewis");
         assert_eq!(settings.shortcuts, Shortcuts::default());
-        assert_eq!(settings.persian_voice, PersianVoice::TinyAva);
+        assert_eq!(settings.persian_voice, PersianVoice::Mana);
     }
 
     #[test]
@@ -886,7 +886,7 @@ mod tests {
     #[test]
     fn saved_persian_voice_stays_while_new_installs_default_to_tiny_ava() {
         // New installs (no key saved) get Tiny Ava.
-        assert_eq!(Settings::default().persian_voice, PersianVoice::TinyAva);
+        assert_eq!(Settings::default().persian_voice, PersianVoice::Mana);
         let dir = unique_temp_dir();
         let path = dir.join("settings.toml");
         std::fs::create_dir_all(&dir).unwrap();
@@ -902,19 +902,19 @@ mod tests {
         let (settings, err) = Settings::load(&path);
         assert!(err.is_none(), "unexpected error: {err:?}");
         assert_eq!(settings.persian_voice, PersianVoice::PocketV2);
-        // Tiny Ava loads and saves under its own id.
+        // Old preferences load as Mana and save with the canonical v2 id.
         std::fs::write(&path, "persian_voice = \"tiny-ava\"\n").unwrap();
         let (settings, err) = Settings::load(&path);
         assert!(err.is_none(), "unexpected error: {err:?}");
-        assert_eq!(settings.persian_voice, PersianVoice::TinyAva);
+        assert_eq!(settings.persian_voice, PersianVoice::Mana);
         let settings = Settings {
-            persian_voice: PersianVoice::TinyAva,
+            persian_voice: PersianVoice::Mana,
             ..Settings::default()
         };
         settings.save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.contains("persian_voice = \"tiny-ava\""),
+            text.contains("persian_voice = \"tiny-ava-v2\""),
             "saved form: {text}"
         );
         std::fs::remove_dir_all(&dir).unwrap();

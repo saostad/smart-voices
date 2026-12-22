@@ -2397,7 +2397,7 @@ mod tests {
             ("Hello.", "smart-voices download --model fast"),
             (
                 "سلام دنیا.",
-                "smart-voices download --persian-voice tiny-ava",
+                "smart-voices download --persian-voice tiny-ava-v2",
             ),
         ] {
             let request = validate(

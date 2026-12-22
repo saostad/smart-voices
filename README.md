@@ -51,7 +51,7 @@ letting the download finish for next time.
 | Phonon (best-quality English) | ~103 MB | Only if you pick it in Settings |
 | Phonon voices (37 English voices) | ~9.5 MB | First reading with a Phonon voice other than Default |
 | Zonos (studio-quality English, for fast computers) | ~1.1 GB | Only if you pick it in Settings |
-| Persian voice (Tiny Ava, fast — default) | ~21 MB | First Persian reading (English-only use never downloads it) |
+| Persian voice (Tiny Ava v2 · Mana, default) | ~36 MB | First Persian reading (English-only use never downloads it) |
 | Persian voice (Pocket, best quality) | ~230 MB | Only if you pick a Pocket voice in Settings |
 | Persian voice (Piper, smaller) | ~67 MB | Only if you pick a Piper voice in Settings |
 
@@ -100,7 +100,7 @@ The `Settings` submenu holds everything customizable:
     that could be either. A date elsewhere in the text that can only be one way,
     like 25/10, settles it for that text.
 - `Persian (<Model>)` — everything for Persian speech:
-  - `Model` selects Tiny Ava (Parisa, the default), Tiny Ava v2 (Mana),
+  - `Model` selects Tiny Ava v2 (Mana, the default),
     Pocket v2, Pocket v1, or Piper.
   - `Voice` lists speakers for the selected model. Pocket v2 adds Dariush
     when `models/pocket-v2-dariush/dariush.onnx` is installed. Tiny Ava v2
@@ -265,7 +265,7 @@ stays available offline. `GET /v1/persian/revision` reports `speechVersion` and
 These commands need nothing running (handy for scripts and testing):
 
 - `smart-voices speak "<text>"` — read text aloud (`--voice`, `--speed`,
-  `--model fast|small|phonon|paradee|zonos`, `--persian-voice tiny-ava|pocket-v2|pocket|amir|gyro|reza_ibrahim|ganji|ganji_adabi`, `--verbose`).
+  `--model fast|small|phonon|paradee|zonos`, `--persian-voice tiny-ava-v2|pocket-v2-dariush|mana-dariush|pocket-v2|pocket|amir|gyro|reza_ibrahim|ganji|ganji_adabi`, `--verbose`).
   With `--model phonon`, `--voice` takes a catalog voice name (e.g. `Zoey`) or `default`;
   with `--model paradee`, it takes one of its four voice names; with
   `--model zonos`, one of its voice names (e.g. `Savannah`).

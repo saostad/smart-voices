@@ -171,7 +171,7 @@ pub fn load_persian_engine(
 ) -> Result<Box<dyn Synth>, String> {
     match voice {
         PersianVoice::ManaDariush => crate::local_voice::load(&models_root.join(voice.dir_name())),
-        PersianVoice::TinyAva | PersianVoice::Mana => match TinyAvaEngine::from_file(
+        PersianVoice::Mana => match TinyAvaEngine::from_file(
             &models_root.join(voice.dir_name()).join(voice.model_file()),
         ) {
             Ok(engine) => Ok(Box::new(engine) as Box<dyn Synth>),

@@ -55,7 +55,7 @@ pub(crate) fn voices(root: &Path) -> Result<Vec<Voice>, String> {
         return Ok(local);
     }
     local.sort_by(|a, b| a.label.cmp(&b.label));
-    let builtins = [PersianVoice::PocketV2, PersianVoice::TinyAva]
+    let builtins = [PersianVoice::PocketV2, PersianVoice::Mana]
         .into_iter()
         .filter(|&v| models::is_installed(root, ModelId::Persian(v)))
         .map(|v| Voice {

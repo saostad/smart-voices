@@ -1,10 +1,4 @@
 {
-  "tiny-ava": {
-    "url": "https://huggingface.co/mehdi-hf/tiny-ava/resolve/main/onnx/tiny-ava-parisa.onnx",
-    "size": 21361734,
-    "sha256": "90418714f60c1095beb2249993725c5eb63bfb0a0aaaf43d6c0a32613602f45e",
-    "original": "90418714f60c1095beb2249993725c5eb63bfb0a0aaaf43d6c0a32613602f45e"
-  },
   "pocket-farsi-v2": {
     "url": "https://huggingface.co/saostad/readly-voices/resolve/main/pocket-farsi-v2/pocket-farsi-v2.onnx",
     "size": 226378457,
