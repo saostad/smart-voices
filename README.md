@@ -100,13 +100,18 @@ The `Settings` submenu holds everything customizable:
     that could be either. A date elsewhere in the text that can only be one way,
     like 25/10, settles it for that text.
 - `Persian (<Model>)` — everything for Persian speech:
-  - `Model` — `Tiny Ava (~21 MB, fast, recommended)` is the default lightweight
-    Persian model (built-in Parisa voice); `Pocket v2 (~230 MB, best quality)`
-    and `Pocket v1` offer a larger, more expressive voice; `Piper (~67 MB, 5
-    voices)` is lightweight and enables voice selection below.
-  - `Voice (Piper)` — enabled when `Piper` is selected (Amir, Gyro, Reza
-    Ibrahim, Ganji, Ganji Adabi); displays the single built-in voice for Tiny
-    Ava and Pocket.
+  - `Model` selects Tiny Ava (Parisa, the default), Tiny Ava v2 (Mana),
+    Pocket v2, Pocket v1, or Piper.
+  - `Voice` lists speakers for the selected model. Pocket v2 adds Dariush
+    when `models/pocket-v2-dariush/dariush.onnx` is installed. Tiny Ava v2
+    offers Mana and, on a Mac with the local converter, Dariush · Dorna.
+    Restart after installing a private pack. Both Dariush options stay local.
+    The API IDs are `tiny-ava-v2`, `pocket-v2-dariush` and `mana-dariush`.
+    The last one requires `models/mana-dariush/voice.json` with positive
+    `timeout_seconds` and `max_pcm_bytes`, plus a private `voice.sock` in
+    that directory. Each connection takes one UTF-8 JSON line with
+    pronunciation `lines`, `speed` and a `radio` flag. It returns a little-endian
+    u64 byte count and mono float32 little-endian PCM at 24 kHz.
     English words inside Persian text are read with Persian pronunciation.
     Unknown words are approximated, and a notice says so.
     To fix a word, open `Edit Pronunciations…` and add it with its Persian spelling.

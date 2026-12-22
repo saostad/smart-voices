@@ -559,6 +559,9 @@ fn capabilities(settings: &Settings, root: &Path) -> Value {
     }
     for voice in crate::engine::PERSIAN_VOICES {
         let model = ModelId::Persian(voice);
+        if voice.local_only() && !crate::models::is_installed(root, model) {
+            continue;
+        }
         models.push(json!({"id":voice.id(),"label":model.label(),"languages":["fa"],"installed":crate::models::is_installed(root, model)}));
         voices.insert(voice.id().into(), json!([voice.id()]));
     }

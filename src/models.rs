@@ -61,6 +61,11 @@ impl ModelId {
     pub fn label(self) -> &'static str {
         match self {
             Self::English(variant) => variant.label(),
+            Self::Persian(
+                voice @ (PersianVoice::Mana
+                | PersianVoice::PocketDariush
+                | PersianVoice::ManaDariush),
+            ) => voice.label(),
             Self::Persian(PersianVoice::TinyAva) => "Persian voice (Tiny Ava, fast)",
             Self::Persian(PersianVoice::PocketV2) => "Persian voice (Pocket v2, best quality)",
             Self::Persian(PersianVoice::Pocket) => "Persian voice (Pocket v1)",
@@ -100,19 +105,34 @@ impl ModelId {
 /// Errors from downloading or installing a voice model.
 #[derive(Debug)]
 pub enum ModelError {
+    LocalOnly,
     /// The archive couldn't be fetched.
-    Download { url: String, message: String },
+    Download {
+        url: String,
+        message: String,
+    },
     /// Streaming extraction into the staging dir failed.
-    Unpack { dir: PathBuf, message: String },
+    Unpack {
+        dir: PathBuf,
+        message: String,
+    },
     /// The extracted tree is missing a required file.
-    Incomplete { path: PathBuf },
+    Incomplete {
+        path: PathBuf,
+    },
     /// The extracted tree couldn't be moved into place.
-    Move { dir: PathBuf, message: String },
+    Move {
+        dir: PathBuf,
+        message: String,
+    },
 }
 
 impl fmt::Display for ModelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ModelError::LocalOnly => {
+                f.write_str("Install this private voice pack locally before selecting it.")
+            }
             ModelError::Download { url, message } => {
                 write!(f, "Couldn't download the voice model from {url}: {message}")
             }
@@ -219,6 +239,10 @@ pub fn download(
     model: ModelId,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<PathBuf, ModelError> {
+    if matches!(model, ModelId::Persian(voice) if voice.local_only()) {
+        eprintln!("error: private Persian voice pack missing");
+        return Err(ModelError::LocalOnly);
+    }
     // The tray and API can both start downloads, and each one clears the
     // staging folder it is about to use.
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());

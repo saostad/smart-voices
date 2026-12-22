@@ -231,6 +231,7 @@ pub struct PocketEngine {
     planner: Option<Arc<Mutex<Planner>>>,
     /// Flow-LM cache rows for the voice prompt, reused by every chunk.
     voice_flow: Vec<f32>,
+    stock_recordings: bool,
     voice_len: usize,
     rng: Rng,
 }
@@ -252,7 +253,10 @@ impl PocketEngine {
     pub fn load(models_root: &Path, voice: PersianVoice) -> Result<Self, EngineError> {
         let dir = models_root.join(voice.dir_name());
         let file = dir.join(voice.model_file());
-        if !matches!(voice, PersianVoice::Pocket | PersianVoice::PocketV2) {
+        if !matches!(
+            voice,
+            PersianVoice::Pocket | PersianVoice::PocketV2 | PersianVoice::PocketDariush
+        ) {
             return Err(EngineError::PocketLoadFailed(
                 dir,
                 format!("{} is not a Pocket voice", voice.id()),
@@ -374,6 +378,7 @@ impl PocketEngine {
             tokenizer: Arc::new(tokenizer),
             planner: None,
             voice_flow: Vec::new(),
+            stock_recordings: path.ends_with("pocket-farsi-v2.onnx"),
             voice_len: 0,
             rng: Rng::new(),
         };
@@ -859,7 +864,7 @@ impl PocketEngine {
         };
         let mut pieces = Vec::with_capacity(chunks.len());
         for (chunk, end) in &chunks {
-            let pocket = self.config.is_v2() && sample_rate == 24_000;
+            let pocket = self.stock_recordings && self.config.is_v2() && sample_rate == 24_000;
             let parts = if pocket {
                 speech.pieces(chunk, *end)
             } else {

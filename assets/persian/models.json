@@ -10,5 +10,11 @@
     "size": 226378457,
     "sha256": "53a49a5d2fdf94832a0163939c38eb638789ae1f1678dccdd539240dffcf4703",
     "original": "53a49a5d2fdf94832a0163939c38eb638789ae1f1678dccdd539240dffcf4703"
+  },
+  "tiny-ava-v2": {
+    "url": "https://huggingface.co/mehdi-hf/tiny-ava/resolve/3640815e1b1b428421b48f4a4b760e678f27dd39/onnx/tiny-ava-v2.onnx",
+    "size": 36034045,
+    "sha256": "ee49d4f51882cd7acbcd28ce7ace570e47897018d03db410b6b883bcc818bed2",
+    "original": "ee49d4f51882cd7acbcd28ce7ace570e47897018d03db410b6b883bcc818bed2"
   }
 }

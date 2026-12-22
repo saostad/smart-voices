@@ -12,6 +12,7 @@ pub mod fa_text;
 pub mod icon;
 pub mod lang;
 pub mod latin_fa;
+mod local_voice;
 pub mod memory;
 pub mod models;
 pub mod normalize;

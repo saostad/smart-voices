@@ -45,6 +45,13 @@ pub const SYMBOLS: [&str; 46] = [
     "dʒ", "m", "n", "l", "r", "j", "a", "e", "o", "i", "u", "ɑ",
 ];
 
+// ONNX contract for the Persian subset of Tiny Ava v2 bilingual. Its
+// inventory has different offsets even for familiar phonemes.
+const V2_IDS: [i64; SYMBOLS.len()] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 43, 42, 23,
+    24, 27, 28, 29, 30, 44, 31, 39, 40, 32, 33, 35, 45, 37, 79, 80, 81, 51, 82, 83,
+];
+const MANA: i64 = 2;
 fn punct_id(c: char) -> Option<i64> {
     match c {
         '،' => Some(5),
@@ -709,6 +716,7 @@ fn split_items_to_budget(
 
 /// Loaded Tiny Ava (Parisa) Persian TTS engine on ONNX Runtime.
 pub struct TinyAvaEngine {
+    bilingual: bool,
     session: Session,
     g2p: G2p,
 }
@@ -739,7 +747,11 @@ impl TinyAvaEngine {
             .commit_from_file(&file)
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir, err.to_string()))?;
         let g2p = G2p::load()?;
-        Ok(Self { session, g2p })
+        Ok(Self {
+            session,
+            g2p,
+            bilingual: path.ends_with("tiny-ava-v2.onnx"),
+        })
     }
 
     /// Output sample rate in Hz (24000).
@@ -790,16 +802,24 @@ impl TinyAvaEngine {
                 "tiny-ava token length {n} exceeds {MAX_TOKENS}"
             )));
         }
+        let (tokens, speaker) = if self.bilingual {
+            (tokens.iter().map(|&id| V2_IDS[id as usize]).collect(), MANA)
+        } else {
+            (tokens.to_vec(), 0)
+        };
         let inputs: Vec<(Cow<'_, str>, SessionInputValue<'_>)> = vec![
             (
                 Cow::Borrowed("tokens"),
-                tensor_i64(vec![1, n], tokens.to_vec())?.into(),
+                tensor_i64(vec![1, n], tokens)?.into(),
             ),
             (
                 Cow::Borrowed("stress"),
                 tensor_i64(vec![1, n], stress.to_vec())?.into(),
             ),
-            (Cow::Borrowed("voice"), tensor_i64(vec![1], vec![0])?.into()),
+            (
+                Cow::Borrowed("voice"),
+                tensor_i64(vec![1], vec![speaker])?.into(),
+            ),
             (
                 Cow::Borrowed("speed"),
                 tensor_f32(vec![1], vec![neural_speed])?.into(),
@@ -904,6 +924,10 @@ mod tests {
     #[test]
     fn symbols_table_matches_metadata() {
         assert_eq!(SYMBOLS.len(), 46);
+        assert_eq!(V2_IDS[34], 40); // dʒ
+        assert_eq!(V2_IDS[42], 81); // short o
+        assert_eq!(V2_IDS[44], 82); // u
+        assert_eq!(V2_IDS[45], 83); // ɑ
         assert_eq!(SYMBOLS[0], "<pad>");
         assert_eq!(SYMBOLS[1], "<bos>");
         assert_eq!(SYMBOLS[2], "<eos>");

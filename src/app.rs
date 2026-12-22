@@ -513,18 +513,26 @@ struct App {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PersianModel {
     TinyAva,
+    TinyAvaV2,
     PocketV2,
     PocketV1,
     Piper,
 }
 
 impl PersianModel {
-    const ALL: [Self; 4] = [Self::TinyAva, Self::PocketV2, Self::PocketV1, Self::Piper];
+    const ALL: [Self; 5] = [
+        Self::TinyAva,
+        Self::TinyAvaV2,
+        Self::PocketV2,
+        Self::PocketV1,
+        Self::Piper,
+    ];
 
     fn from_voice(voice: PersianVoice) -> Self {
         match voice {
             PersianVoice::TinyAva => Self::TinyAva,
-            PersianVoice::PocketV2 => Self::PocketV2,
+            PersianVoice::PocketV2 | PersianVoice::PocketDariush => Self::PocketV2,
+            PersianVoice::Mana | PersianVoice::ManaDariush => Self::TinyAvaV2,
             PersianVoice::Pocket => Self::PocketV1,
             PersianVoice::Amir
             | PersianVoice::Gyro
@@ -537,7 +545,8 @@ impl PersianModel {
     fn menu_label(self) -> &'static str {
         match self {
             Self::TinyAva => "Tiny Ava (~21 MB, fast, recommended)",
-            Self::PocketV2 => "Pocket v2 (~230 MB, best quality)",
+            Self::TinyAvaV2 => "Tiny Ava v2 · Mana (~36 MB)",
+            Self::PocketV2 => "Pocket v2 (~230 MB)",
             Self::PocketV1 => "Pocket v1 (~230 MB)",
             Self::Piper => "Piper (~67 MB, 5 voices)",
         }
@@ -1072,16 +1081,25 @@ impl App {
         let persian_voice_menu = Submenu::new(persian_voice_label, persian_voice_enabled);
         let mut persian_voice_items = Vec::new();
         for voice in PERSIAN_VOICES {
-            if !voice.is_piper() {
+            if !persian_voice_menu_state(voice).1
+                || (voice.local_only()
+                    && !models::is_installed(&self.models_root, ModelId::Persian(voice)))
+            {
                 continue;
             }
             let item = CheckMenuItem::new(
-                voice.short_label(),
+                if voice == PersianVoice::PocketV2 {
+                    "Default"
+                } else {
+                    voice.short_label()
+                },
                 true,
                 voice == self.settings.persian_voice,
                 None,
             );
-            persian_voice_menu.append(&item).map_err(menu_build_error)?;
+            if PersianModel::from_voice(voice) == active_persian_model {
+                persian_voice_menu.append(&item).map_err(menu_build_error)?;
+            }
             persian_voice_items.push((voice, item));
         }
 
@@ -2704,8 +2722,13 @@ impl App {
 
     /// A Persian model item was clicked in `Settings → Persian → Model`.
     fn on_persian_model_selected(&mut self, model: PersianModel) {
+        if PersianModel::from_voice(self.settings.persian_voice) == model {
+            self.update_persian_menu_state();
+            return;
+        }
         let voice = match model {
             PersianModel::TinyAva => PersianVoice::TinyAva,
+            PersianModel::TinyAvaV2 => PersianVoice::Mana,
             PersianModel::PocketV2 => PersianVoice::PocketV2,
             PersianModel::PocketV1 => PersianVoice::Pocket,
             PersianModel::Piper => self.last_piper_voice,
@@ -2729,7 +2752,7 @@ impl App {
         self.save_settings();
     }
 
-    fn update_persian_menu_state(&self) {
+    fn update_persian_menu_state(&mut self) {
         let active_model = PersianModel::from_voice(self.settings.persian_voice);
         for (model, item) in &self.persian_model_items {
             item.set_checked(*model == active_model);
@@ -2738,6 +2761,16 @@ impl App {
             item.set_checked(*voice == self.settings.persian_voice);
         }
         if let Some(menu) = &self.persian_voice_menu {
+            while menu.remove_at(0).is_some() {}
+            for (voice, item) in &self.persian_voice_items {
+                if PersianModel::from_voice(*voice) == active_model
+                    && let Err(err) = menu.append(item)
+                {
+                    eprintln!("error: Persian menu rebuild failed: {err}");
+                    self.show_error("Could not refresh the Persian voices. Reopen Smart Voices.");
+                    return;
+                }
+            }
             let (label, enabled) = persian_voice_menu_state(self.settings.persian_voice);
             menu.set_text(label);
             menu.set_enabled(enabled);
@@ -3444,6 +3477,9 @@ fn english_menu_title(model: ModelVariant, voice_name: &str) -> String {
 fn persian_menu_title(voice: PersianVoice) -> String {
     match voice {
         PersianVoice::TinyAva => "Persian (Tiny Ava · Parisa)".to_string(),
+        PersianVoice::Mana => "Persian (Tiny Ava v2 · Mana)".into(),
+        PersianVoice::ManaDariush => "Persian (Tiny Ava v2 · Dariush)".into(),
+        PersianVoice::PocketDariush => "Persian (Pocket v2 · Dariush)".into(),
         PersianVoice::PocketV2 => "Persian (Pocket v2)".to_string(),
         PersianVoice::Pocket => "Persian (Pocket v1)".to_string(),
         piper => format!("Persian (Piper · {})", piper.short_label()),
@@ -3451,12 +3487,12 @@ fn persian_menu_title(voice: PersianVoice) -> String {
 }
 
 /// Label and enabled state for `Settings → Persian → Voice`.
-/// Piper has 5 selectable voices; the other models each ship a single built-in
-/// voice, so the row displays it clearly without opening an empty/single menu.
 fn persian_voice_menu_state(voice: PersianVoice) -> (&'static str, bool) {
     match PersianModel::from_voice(voice) {
         PersianModel::TinyAva => ("Voice: Parisa (built-in)", false),
-        PersianModel::PocketV2 | PersianModel::PocketV1 => ("Voice: Default (built-in)", false),
+        PersianModel::PocketV2 => ("Voice (Pocket v2)", true),
+        PersianModel::TinyAvaV2 => ("Voice (Tiny Ava v2)", true),
+        PersianModel::PocketV1 => ("Voice: Default (built-in)", false),
         PersianModel::Piper => ("Voice (Piper)", true),
     }
 }
@@ -3670,6 +3706,14 @@ mod tests {
         );
 
         assert_eq!(
+            PersianModel::from_voice(PersianVoice::PocketDariush),
+            PersianModel::PocketV2
+        );
+        assert_eq!(
+            PersianModel::from_voice(PersianVoice::ManaDariush),
+            PersianModel::TinyAvaV2
+        );
+        assert_eq!(
             persian_menu_title(PersianVoice::TinyAva),
             "Persian (Tiny Ava · Parisa)"
         );
@@ -3683,7 +3727,7 @@ mod tests {
         );
         assert_eq!(
             persian_voice_menu_state(PersianVoice::PocketV2),
-            ("Voice: Default (built-in)", false)
+            ("Voice (Pocket v2)", true)
         );
         assert_eq!(
             persian_menu_title(PersianVoice::RezaIbrahim),

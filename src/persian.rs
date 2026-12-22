@@ -214,6 +214,11 @@ struct Request {
 thread_local! {
     static REQUEST:RefCell<Option<Request>>=const {RefCell::new(None)};
 }
+#[cfg(all(unix, not(dorna_mobile)))]
+pub(crate) fn radio_request() -> bool {
+    REQUEST.with(|req| req.borrow().as_ref().is_some_and(|r| r.profile == "radio"))
+}
+
 pub fn with_request<T>(dict: Dictionary, profile: &str, artist: &str, f: impl FnOnce() -> T) -> T {
     struct Reset(Option<Request>);
     impl Drop for Reset {
@@ -660,6 +665,7 @@ mod tests {
             assert_eq!(normalize(k), k);
         }
         let mut r = Request::default();
+        assert_eq!(hints(&r, &["جورجیا"]), [Some("jorjiyA".into())]);
         assert_eq!(hints(&r, &["معین"]), [None]);
         r.artist = "معین".into();
         assert_eq!(hints(&r, &["معین"]), [Some("mo?in".into())]);

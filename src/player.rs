@@ -104,7 +104,7 @@ impl Synth for TinyAvaEngine {
         _voice: &str,
         speed: f32,
     ) -> Result<SynthesizedAudio, String> {
-        // Tiny Ava has one baked voice (Parisa); the voice string is ignored.
+        // The selected pack determines the speaker.
         let samples =
             TinyAvaEngine::synthesize(self, text, speed).map_err(|err| err.to_string())?;
         Ok(SynthesizedAudio {
@@ -170,11 +170,14 @@ pub fn load_persian_engine(
     voice: PersianVoice,
 ) -> Result<Box<dyn Synth>, String> {
     match voice {
-        PersianVoice::TinyAva => match TinyAvaEngine::load(models_root) {
+        PersianVoice::ManaDariush => crate::local_voice::load(&models_root.join(voice.dir_name())),
+        PersianVoice::TinyAva | PersianVoice::Mana => match TinyAvaEngine::from_file(
+            &models_root.join(voice.dir_name()).join(voice.model_file()),
+        ) {
             Ok(engine) => Ok(Box::new(engine) as Box<dyn Synth>),
             Err(err) => Err(err.to_string()),
         },
-        PersianVoice::Pocket | PersianVoice::PocketV2 => {
+        PersianVoice::Pocket | PersianVoice::PocketV2 | PersianVoice::PocketDariush => {
             match PocketEngine::load(models_root, voice) {
                 Ok(engine) => Ok(Box::new(engine) as Box<dyn Synth>),
                 Err(err) => Err(err.to_string()),
