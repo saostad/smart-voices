@@ -174,13 +174,14 @@ pub(crate) fn save(
     let folder = base.join(format!("Comparison {stamp}"));
     let error = "Can't save MP3s. Check free space and permissions in Music/Smart Voices.";
     fs::create_dir_all(&base).map_err(|_| error)?;
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let created = {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&folder).map_err(|_| error)?;
+        fs::DirBuilder::new().mode(0o700).create(&folder)
+    };
+    #[cfg(not(unix))]
+    let created = fs::create_dir(&folder);
+    created.map_err(|_| error)?;
     for (name, bytes) in files {
         if fs::write(folder.join(name), bytes).is_err() {
             fs::remove_dir_all(&folder).map_err(
