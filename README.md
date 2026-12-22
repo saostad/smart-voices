@@ -214,6 +214,10 @@ script warns and falls back to an ad-hoc signature, and
 certificate from the `MACOS_SIGNING_P12` and `MACOS_SIGNING_P12_PASSWORD`
 repository secrets.
 
+Local bundles take their version from the newest release tag in the checkout's
+history (`git pull` brings new tags), stamped into `Cargo.toml` for the build
+only. Without a tag the script warns and uses the `Cargo.toml` version.
+
 ## Command line
 
 Running `smart-voices` with no arguments starts the tray app. Everything in the

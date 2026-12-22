@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
-VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -1)"
+CARGO_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -1)"
 APP="$ROOT_DIR/target/Smart Voices.app"
 
 # Sign with one fixed certificate so macOS sees every build as the same app
@@ -23,7 +23,38 @@ if ! security find-identity -p codesigning | grep -qF "\"$SIGN_IDENTITY\""; then
   SIGN_IDENTITY="-"
 fi
 
-cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+# Local builds carry the version of the newest release tag in this checkout's
+# history. CI stamps its own release number into Cargo.toml before calling this.
+VERSION="$CARGO_VERSION"
+if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
+  TAG="$(git -C "$ROOT_DIR" for-each-ref --merged=HEAD --sort=-v:refname --count=1 \
+    --format='%(refname:strip=2)' 'refs/tags/v[0-9]*')" || TAG=""
+  if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    VERSION="${TAG#v}"
+    echo "Version $VERSION from release tag $TAG ($(git -C "$ROOT_DIR" rev-list --count "$TAG..HEAD") commits since)"
+  else
+    echo "warn: fallback: true, attempted=version_from_release_tag, reason=no_usable_tag (found \"$TAG\"; try git fetch --tags), taken=cargo_toml_version $CARGO_VERSION" >&2
+  fi
+fi
+
+# The binary reads its version from Cargo.toml, so stamp it for the build only
+# and put both files back, also when the build fails or is interrupted.
+if [ "$VERSION" != "$CARGO_VERSION" ]; then
+  BACKUP="$(mktemp -d)"
+  cp -p "$ROOT_DIR/Cargo.toml" "$ROOT_DIR/Cargo.lock" "$BACKUP/"
+  restore_manifest() {
+    cp -p "$BACKUP/Cargo.toml" "$BACKUP/Cargo.lock" "$ROOT_DIR/"
+    rm -rf "$BACKUP"
+  }
+  trap restore_manifest EXIT
+  VERSION="$VERSION" perl -pe '$done ||= s/^version = ".*"/version = "$ENV{VERSION}"/' \
+    "$BACKUP/Cargo.toml" > "$ROOT_DIR/Cargo.toml"
+  cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+  trap - EXIT
+  restore_manifest
+else
+  cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
+fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
