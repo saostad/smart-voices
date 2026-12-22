@@ -228,6 +228,9 @@ pub struct OutputDeviceProfile {
     pub wake_up_ms: u32,
 }
 
+/// MP3 rates offered by the local voice comparison menu (kb/s).
+pub(crate) const COMPARISON_RATES: [u16; 3] = [128, 192, 256];
+
 /// User settings. Missing file entries fall back to [`Settings::default`];
 /// unknown entries are ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -259,6 +262,8 @@ pub struct Settings {
     pub resample_cutoff_ratio: f32,
     /// Windowed-sinc zero crossings (quality/work tradeoff).
     pub resample_filter_zeros: u32,
+    /// MP3 bitrate for local voice comparisons only.
+    pub comparison_kbps: u16,
     /// Model variant.
     pub model: ModelVariant,
     /// Persian voice (serialized as its id, e.g. `"amir"`).
@@ -357,6 +362,7 @@ impl Default for Settings {
             pause_amplitude: 0.01,
             resample_cutoff_ratio: 0.99,
             resample_filter_zeros: 6,
+            comparison_kbps: 192,
             model: ModelVariant::Fast,
             persian_voice: PersianVoice::TinyAva,
             watch_clipboard: true,
@@ -425,6 +431,11 @@ impl Settings {
             || self.resample_cutoff_ratio == 0.
         {
             return Err("resample_cutoff_ratio must be positive and at most 1".into());
+        }
+        if !COMPARISON_RATES.contains(&self.comparison_kbps) {
+            return Err(format!(
+                "comparison_kbps must be one of {COMPARISON_RATES:?}"
+            ));
         }
         if !(1..=64).contains(&self.resample_filter_zeros) {
             return Err("resample_filter_zeros must be between 1 and 64".into());
@@ -597,6 +608,7 @@ mod tests {
             pause_amplitude: 0.01,
             resample_cutoff_ratio: 0.99,
             resample_filter_zeros: 6,
+            comparison_kbps: 128,
             model: ModelVariant::Small,
             persian_voice: PersianVoice::Gyro,
             watch_clipboard: false,

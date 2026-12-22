@@ -67,6 +67,7 @@ enum AppEvent {
     DownloadStarted(ModelId),
     DownloadProgress(ModelId, u64, Option<u64>),
     DownloadDone(Result<(), String>),
+    ComparisonDone(Result<(), String>),
     ReaderPainter(Box<Result<Painter, String>>),
     /// Managed HTTP server thread exited unexpectedly.
     HttpServerExited(u64, Result<(), String>),
@@ -439,6 +440,8 @@ struct App {
     persian_voice_menu: Option<Submenu>,
     /// Piper voice checks under `Persian → Voice (Piper)`.
     persian_voice_items: Vec<(PersianVoice, CheckMenuItem)>,
+    comparison_items: Vec<(MenuItem, Vec<crate::preview::Voice>)>,
+    comparison_rates: Vec<(u16, CheckMenuItem)>,
     /// Last chosen Piper voice so switching away from Piper and back remembers it.
     last_piper_voice: PersianVoice,
     speed_items: Vec<(f32, CheckMenuItem)>,
@@ -663,6 +666,8 @@ impl App {
             persian_model_items: Vec::new(),
             persian_voice_menu: None,
             persian_voice_items: Vec::new(),
+            comparison_items: Vec::new(),
+            comparison_rates: Vec::new(),
             last_piper_voice,
             speed_items: Vec::new(),
             pause_items: Vec::new(),
@@ -1087,6 +1092,43 @@ impl App {
         persian_menu
             .append(&persian_voice_menu)
             .map_err(menu_build_error)?;
+        let mut comparison_items = Vec::new();
+        let mut comparison_rates = Vec::new();
+        match crate::preview::voices(&self.models_root) {
+            Ok(voices) if !voices.is_empty() => {
+                let menu = Submenu::new("Compare Clipboard (MP3)", true);
+                if voices.len() > 1 {
+                    let all = MenuItem::new("All voices", true, None);
+                    menu.append(&all).map_err(menu_build_error)?;
+                    comparison_items.push((all, voices.clone()));
+                }
+                for voice in voices {
+                    let item = MenuItem::new(voice.label.replace('&', "&&"), true, None);
+                    menu.append(&item).map_err(menu_build_error)?;
+                    comparison_items.push((item, vec![voice]));
+                }
+                let quality = Submenu::new("MP3 Quality", true);
+                for rate in crate::settings::COMPARISON_RATES {
+                    let item = CheckMenuItem::new(
+                        format!("{rate} kbps"),
+                        true,
+                        rate == self.settings.comparison_kbps,
+                        None,
+                    );
+                    quality.append(&item).map_err(menu_build_error)?;
+                    comparison_rates.push((rate, item));
+                }
+                menu.append(&quality).map_err(menu_build_error)?;
+                persian_menu.append(&menu).map_err(menu_build_error)?;
+            }
+            Ok(_) => {}
+            Err(message) => {
+                eprintln!("Error: {message}");
+                notification::show("Voice comparison unavailable", &message);
+                let item = MenuItem::new(message, false, None);
+                persian_menu.append(&item).map_err(menu_build_error)?;
+            }
+        }
 
         let pause_menu = Submenu::new("Pause Length", true);
         let mut pause_items = Vec::new();
@@ -1334,6 +1376,8 @@ impl App {
         self.persian_model_items = persian_model_items;
         self.persian_voice_menu = Some(persian_voice_menu);
         self.persian_voice_items = persian_voice_items;
+        self.comparison_items = comparison_items;
+        self.comparison_rates = comparison_rates;
         self.speed_items = speed_items;
         self.pause_items = pause_items;
         self.model_items = model_items;
@@ -1459,6 +1503,69 @@ impl App {
         if self.set_tray_frame(Some(1)) {
             self.icon_next_at = Some(Instant::now() + ICON_FRAME_PERIOD);
         }
+    }
+
+    fn update_comparison_rate(&self) {
+        for (rate, item) in &self.comparison_rates {
+            item.set_checked(*rate == self.settings.comparison_kbps);
+        }
+    }
+
+    fn compare_clipboard(&mut self, voices: Vec<crate::preview::Voice>) {
+        let text = match clipboard::read_text() {
+            Ok(Some(text)) => text,
+            Ok(None) => return self.show_error("Copy Persian text before comparing voices."),
+            Err(_) => {
+                return self.show_error("Can't read the clipboard. Copy the text and try again.");
+            }
+        };
+        let dict = if let Some(path) = pronunciations_path() {
+            let (dict, error) = Pronunciations::load(&path);
+            if error.is_some() {
+                return self.show_error("Check Edit Pronunciations before comparing voices.");
+            }
+            dict
+        } else {
+            self.pronunciations.clone()
+        };
+        let proxy = self.proxy.clone();
+        let root = self.models_root.clone();
+        let settings = self.settings.clone();
+        let worker = std::thread::Builder::new()
+            .name("persian-comparison".into())
+            .spawn(move || {
+                let result = crate::preview::save(&root, &voices, &text, &settings, &dict);
+                #[cfg(target_os = "macos")]
+                let result = result.and_then(|folder| {
+                    if !Command::new("open")
+                        .arg(&folder)
+                        .status()
+                        .is_ok_and(|s| s.success())
+                    {
+                        return Err(
+                            "MP3s saved. Open Music/Smart Voices manually in Finder.".into()
+                        );
+                    }
+                    Ok(folder)
+                });
+                if proxy
+                    .send_event(AppEvent::ComparisonDone(result.map(|_| ())))
+                    .is_err()
+                {
+                    eprintln!("Error: app closed before reporting Persian comparison result");
+                    notification::show(
+                        "Voice comparison",
+                        "App closed. Check Music/Smart Voices for saved MP3s.",
+                    );
+                }
+            });
+        if worker.is_err() {
+            return self.show_error("Couldn't start the comparison. Restart Smart Voices.");
+        }
+        for (item, _) in &self.comparison_items {
+            item.set_enabled(false);
+        }
+        self.set_status("Exporting Persian MP3s…");
     }
 
     /// Read the clipboard aloud (the menu item or a shortcut).
@@ -2096,6 +2203,7 @@ impl App {
         let watching = self.settings.watch_clipboard;
         self.settings = new;
         self.settings.watch_clipboard = watching;
+        self.update_comparison_rate();
         self.update_date_order_checks();
         if let Some(player) = &self.player {
             player.set_normalize(self.settings.normalize_options());
@@ -2211,6 +2319,26 @@ impl App {
 
     fn on_menu_event(&mut self, event_loop: &ActiveEventLoop, event: MenuEvent) {
         let id = event.id();
+        if let Some((rate, _)) = self
+            .comparison_rates
+            .iter()
+            .find(|(_, item)| id == item.id())
+        {
+            self.settings.comparison_kbps = *rate;
+            self.update_comparison_rate();
+            self.save_settings();
+            return;
+        }
+        if let Some((item, voices)) = self
+            .comparison_items
+            .iter()
+            .find(|(item, _)| id == item.id())
+        {
+            if item.is_enabled() {
+                self.compare_clipboard(voices.clone());
+            }
+            return;
+        }
         if self.read_item.as_ref().is_some_and(|item| id == item.id()) {
             self.read_clipboard();
         } else if self.pause_item.as_ref().is_some_and(|item| id == item.id()) {
@@ -2968,6 +3096,18 @@ impl ApplicationHandler<AppEvent> for App {
                 self.on_download_progress(model, done, total)
             }
             AppEvent::DownloadDone(result) => self.on_download_done(result),
+            AppEvent::ComparisonDone(result) => {
+                for (item, _) in &self.comparison_items {
+                    item.set_enabled(true);
+                }
+                match result {
+                    Ok(()) => self.set_status("MP3s saved in Music/Smart Voices"),
+                    Err(message) => {
+                        notification::show("Voice comparison", &message);
+                        self.show_error(&message);
+                    }
+                }
+            }
             AppEvent::ReaderPainter(result) => {
                 self.reader_painter_pending = false;
                 match *result {

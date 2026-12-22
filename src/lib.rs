@@ -21,6 +21,7 @@ pub mod phonon;
 pub mod pipeline;
 pub mod player;
 pub mod pocket;
+mod preview;
 pub mod pronounce;
 pub mod reader;
 pub mod sanitize;

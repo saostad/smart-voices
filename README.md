@@ -112,6 +112,14 @@ The `Settings` submenu holds everything customizable:
     English words inside Persian text are read with Persian pronunciation.
     Unknown words are approximated, and a notice says so.
     To fix a word, open `Edit Pronunciations…` and add it with its Persian spelling.
+  - `Compare Clipboard (MP3)` appears when the models folder contains trusted,
+    single-voice Pocket v2 `.onnx` files in `pocket-previews/`. Restart after
+    adding files. Copy Persian text and select a voice or `All voices` to
+    export level-matched AI samples to `Music/Smart Voices/` using ffmpeg.
+    `MP3 Quality` sets `comparison_kbps` (128, 192 by default, or 256). Installed
+    Pocket v2 and Tiny Ava are included for comparison. Auditions use the
+    current pronunciation rules without inserting stock recordings into
+    local voices. They never start playback or change the selected reader.
 - `Reading Speed` — 0.75× to 2×.
 - `Pause Length` — Short, Normal, Long, or Full model pauses.
 - `Speaker Wake-Up` — for the speaker in use right now (named at the top of

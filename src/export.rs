@@ -192,6 +192,21 @@ pub fn render_chunks(
 /// Encode mono little-endian PCM (signed 16-bit or IEEE float32). Compressed
 /// formats use ffmpeg explicitly; no format or encoder fallback is attempted.
 pub fn encode(audio: &SynthesizedAudio, format: Format, float: bool) -> Result<Vec<u8>, String> {
+    encode_audio(audio, format, float, None)
+}
+
+/// Only comparisons need level matching and an explicit high-quality bitrate.
+/// Keep the regular CLI and API encoding paths unchanged.
+pub(crate) fn comparison_mp3(audio: &SynthesizedAudio, kbps: u16) -> Result<Vec<u8>, String> {
+    encode_audio(audio, Format::Mp3, false, Some(kbps))
+}
+
+fn encode_audio(
+    audio: &SynthesizedAudio,
+    format: Format,
+    float: bool,
+    comparison_kbps: Option<u16>,
+) -> Result<Vec<u8>, String> {
     if audio.sample_rate == 0 || audio.samples.iter().any(|s| !s.is_finite()) {
         return Err("cannot encode invalid audio".into());
     }
@@ -243,25 +258,34 @@ pub fn encode(audio: &SynthesizedAudio, format: Format, float: bool) -> Result<V
         Format::Mp3 => "mp3",
         _ => "ogg",
     };
-    let mut child = Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "f32le",
-            "-ar",
-            &audio.sample_rate.to_string(),
-            "-ac",
-            "1",
-            "-i",
-            "pipe:0",
-            "-c:a",
-            format.encoder(),
-            "-f",
-            container,
-            "pipe:1",
-        ])
+    let mut command = Command::new("ffmpeg");
+    command.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "f32le",
+        "-ar",
+        &audio.sample_rate.to_string(),
+        "-ac",
+        "1",
+        "-i",
+        "pipe:0",
+        "-c:a",
+        format.encoder(),
+    ]);
+    if let Some(kbps) = comparison_kbps {
+        command.args([
+            "-af",
+            "loudnorm",
+            "-b:a",
+            &format!("{kbps}k"),
+            "-metadata",
+            "comment=Smart Voices - synthetic AI voice comparison",
+        ]);
+    }
+    let mut child = command
+        .args(["-f", container, "pipe:1"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
