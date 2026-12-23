@@ -1,0 +1,82 @@
+{
+  "model_type": "pokka",
+  "version": "pokka-1.0-q8",
+  "arch": {
+    "frames_per_step": 1,
+    "d_model": 1024,
+    "num_layers": 28,
+    "num_heads": 16,
+    "num_kv_heads": 4,
+    "dim_feedforward": 3072,
+    "flow_dim": 768,
+    "flow_depth": 6,
+    "z_dim": null,
+    "n_bins": 12160,
+    "rotary_dim_fraction": 1.0,
+    "four_norm": true,
+    "prefix_lm": true
+  },
+  "quantization_mode": "q8",
+  "mimi_fp16": true,
+  "flow_fp16": false,
+  "mimi_encoder_only": true,
+  "vocos": {
+    "arch": "vocos",
+    "config": {
+      "in_dim": 32,
+      "dim": 640,
+      "num_layers": 10,
+      "mult": 3,
+      "pre_kernel_size": 3,
+      "kernel_size": 7,
+      "upsample_factor": 8,
+      "hop_length": 240,
+      "sample_rate": 24000,
+      "n_fft": 960,
+      "log_mag_min": -12.0,
+      "log_mag_max": 6.0,
+      "pre_right_pad": 1,
+      "block_right_pads": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      "istft_lookahead_hops": 2,
+      "lookahead_frames": 2
+    },
+    "mode": "q8",
+    "group_size": 64
+  },
+  "quantization": {
+    "scope": "flow_lm.transformer",
+    "bits": 8,
+    "group_size": 64
+  },
+  "compute_dtype": "float16",
+  "defaults": {
+    "cfg_coef": 1.0,
+    "temp": 0.3,
+    "eos_threshold": -4.0,
+    "steps_after_eos": 2,
+    "min_steps_before_eos": 6,
+    "lsd_decode_steps": 1,
+    "mimi_chunk_frames": 4,
+    "sample_rate": 24000
+  },
+  "tokenizer_file": "tokenizer-v5.json",
+  "frontend_pin_file": "frontend-pin.json",
+  "flow_quantization": {
+    "bits": 8,
+    "group_size": 64,
+    "fused_adaln": true
+  },
+  "frontend_assets_dir": "assets",
+  "voices_dir": "voices"
+}

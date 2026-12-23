@@ -7,6 +7,8 @@ pub mod latin_fa;
 pub mod persian;
 #[path = "../../src/pocket/mod.rs"]
 pub mod pocket;
+#[path = "../../src/pokka.rs"]
+mod pokka;
 #[path = "../../src/tiny_ava.rs"]
 pub mod tiny_ava;
 
@@ -42,6 +44,7 @@ mod engine {
 }
 
 enum Model {
+    Pokka(Box<pokka::Pokka>),
     Pocket(Box<PocketEngine>),
     Ava(Box<TinyAvaEngine>),
 }
@@ -117,6 +120,11 @@ pub unsafe extern "C" fn dorna_open(
                 let rate = engine.sample_rate();
                 (Model::Ava(Box::new(engine)), None, rate)
             }
+            3 => {
+                let engine = pokka::Pokka::open(path).map_err(|_| -4)?;
+                let rate = engine.rate() as i32;
+                (Model::Pokka(Box::new(engine)), None, rate)
+            }
             _ => return Err(-1),
         };
         unsafe {
@@ -182,6 +190,13 @@ pub unsafe extern "C" fn dorna_speak(
             }
         };
         let result = match &mut *voice.model.lock().map_err(|_| -9)? {
+            Model::Pokka(m) => {
+                let result = m.speak(text, speed, &profile, &stopped, &mut emit);
+                if cancelled.get() {
+                    return Ok(1);
+                }
+                return result.map(|_| 0).map_err(|_| -7);
+            }
             Model::Pocket(m) => m.synthesize_stream(
                 text,
                 speed,

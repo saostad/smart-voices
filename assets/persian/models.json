@@ -10,5 +10,11 @@
     "size": 36034045,
     "sha256": "ee49d4f51882cd7acbcd28ce7ace570e47897018d03db410b6b883bcc818bed2",
     "original": "ee49d4f51882cd7acbcd28ce7ace570e47897018d03db410b6b883bcc818bed2"
+  },
+  "pokka-mana": {
+    "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-q8/model.safetensors",
+    "size": 486576568,
+    "sha256": "ab8ede4792d1efb9ac0d91825737ed9ae44c7ffdb93ef98463a57afc1f11b514",
+    "original": "ab8ede4792d1efb9ac0d91825737ed9ae44c7ffdb93ef98463a57afc1f11b514"
   }
 }

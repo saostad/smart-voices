@@ -8,6 +8,7 @@ pub fn prepare(root: &str) {
         "src/lang.rs",
         "src/latin_fa.rs",
         "src/tiny_ava.rs",
+        "src/pokka.rs",
         "src/persian.rs",
         "assets/ge2pe",
         "assets/latin_fa.tsv",

@@ -219,6 +219,8 @@ pub enum PersianVoice {
     #[default]
     #[serde(rename = "tiny-ava-v2", alias = "tiny-ava")]
     Mana,
+    #[serde(rename = "pokka-mana")]
+    PokkaMana,
     #[serde(rename = "tiny-ava-v2-parisa")]
     Parisa,
     #[serde(rename = "tiny-ava-v2-dariush")]
@@ -245,13 +247,14 @@ pub enum PersianVoice {
 }
 
 /// All Persian voices, in menu order (Tiny Ava first: it is the default).
-pub const PERSIAN_VOICES: [PersianVoice; 12] = [
+pub const PERSIAN_VOICES: [PersianVoice; 13] = [
     PersianVoice::Mana,
     PersianVoice::Parisa,
     PersianVoice::AvaDariush,
     PersianVoice::PocketV2,
     PersianVoice::PocketDariush,
     PersianVoice::ManaDariush,
+    PersianVoice::PokkaMana,
     PersianVoice::Pocket,
     PersianVoice::Amir,
     PersianVoice::Gyro,
@@ -311,6 +314,7 @@ impl PersianVoice {
             "tiny-ava-v2-parisa" => Some(Self::Parisa),
             "tiny-ava-v2-dariush" => Some(Self::AvaDariush),
             "pocket-v2-dariush" => Some(Self::PocketDariush),
+            "pokka-mana" => Some(Self::PokkaMana),
             "mana-dariush" => Some(Self::ManaDariush),
             "pocket-v2" => Some(Self::PocketV2),
             "pocket" => Some(Self::Pocket),
@@ -330,6 +334,7 @@ impl PersianVoice {
             Self::Parisa => "tiny-ava-v2-parisa",
             Self::AvaDariush => "tiny-ava-v2-dariush",
             Self::PocketDariush => "pocket-v2-dariush",
+            Self::PokkaMana => "pokka-mana",
             Self::ManaDariush => "mana-dariush",
             Self::PocketV2 => "pocket-v2",
             Self::Pocket => "pocket",
@@ -351,6 +356,7 @@ impl PersianVoice {
             Self::Parisa => "Parisa",
             Self::AvaDariush => "Dariush · Fast",
             Self::PocketDariush => "Dariush",
+            Self::PokkaMana => "Mana",
             Self::ManaDariush => "Dariush · Dorna",
             Self::PocketV2 => "Pocket v2",
             Self::Pocket => "Pocket v1",
@@ -370,6 +376,7 @@ impl PersianVoice {
             Self::Parisa => "Tiny Ava v2 (Parisa)",
             Self::AvaDariush => "Tiny Ava v2 (Dariush · Fast)",
             Self::PocketDariush => "Pocket v2 (Dariush)",
+            Self::PokkaMana => "Pokka (Mana)",
             Self::ManaDariush => "Tiny Ava v2 (Mana → Dariush)",
             Self::PocketV2 => "Pocket v2 (best quality)",
             Self::Pocket => "Pocket v1",
@@ -387,6 +394,7 @@ impl PersianVoice {
             Self::AvaDariush => self.id(),
             Self::Mana | Self::Parisa => &persian_model("tiny-ava-v2").directory,
             Self::PocketDariush => "pocket-v2-dariush",
+            Self::PokkaMana => &persian_model("pokka-mana").directory,
             Self::ManaDariush => "mana-dariush",
             Self::PocketV2 => &persian_model("pocket-farsi-v2").directory,
             Self::Pocket => "pocket-farsi-v1",
@@ -404,6 +412,7 @@ impl PersianVoice {
             Self::AvaDariush => "dariush.ava",
             Self::Mana | Self::Parisa => "tiny-ava-v2.onnx",
             Self::PocketDariush => "dariush.onnx",
+            Self::PokkaMana => "model.safetensors",
             Self::ManaDariush => "voice.json",
             Self::PocketV2 => "pocket-farsi-v2.onnx",
             Self::Pocket => "pocket-farsi-v1.onnx",
@@ -423,6 +432,7 @@ impl PersianVoice {
             Self::AvaDariush => "",
             Self::Mana | Self::Parisa => persian_model("tiny-ava-v2").url,
             Self::PocketDariush => "",
+            Self::PokkaMana => persian_model("pokka-mana").url,
             Self::ManaDariush => "",
             Self::PocketV2 => persian_model("pocket-farsi-v2").url,
             Self::Pocket => {
@@ -454,6 +464,7 @@ impl PersianVoice {
             Self::Mana
             | Self::Parisa
             | Self::AvaDariush
+            | Self::PokkaMana
             | Self::ManaDariush
             | Self::PocketDariush
             | Self::Pocket
@@ -478,6 +489,7 @@ impl PersianVoice {
             Self::Mana
             | Self::Parisa
             | Self::AvaDariush
+            | Self::PokkaMana
             | Self::ManaDariush
             | Self::PocketDariush
             | Self::Pocket
@@ -499,6 +511,7 @@ impl PersianVoice {
             Self::Mana
                 | Self::Parisa
                 | Self::AvaDariush
+                | Self::PokkaMana
                 | Self::ManaDariush
                 | Self::PocketDariush
                 | Self::Pocket
@@ -511,6 +524,7 @@ impl PersianVoice {
     /// entry here (plus its `url`).
     pub fn download_spec(self) -> Option<DownloadSpec> {
         match self {
+            Self::PokkaMana => Some(persian_model("pokka-mana").spec()),
             Self::Mana | Self::Parisa => Some(persian_model("tiny-ava-v2").spec()),
             Self::PocketV2 => Some(persian_model("pocket-farsi-v2").spec()),
             Self::Pocket => Some(DownloadSpec {
@@ -1208,6 +1222,14 @@ mod tests {
     fn persian_voice_ids_labels_and_paths() {
         let expected = [
             (
+                PersianVoice::PokkaMana,
+                "pokka-mana",
+                "Pokka (Mana)",
+                "Mana",
+                "pokka-mana",
+                "model.safetensors",
+            ),
+            (
                 PersianVoice::PocketV2,
                 "pocket-v2",
                 "Pocket v2 (best quality)",
@@ -1313,7 +1335,10 @@ mod tests {
             assert_eq!(voice.short_label(), short);
             if matches!(
                 voice,
-                PersianVoice::PocketV2 | PersianVoice::Mana | PersianVoice::Parisa
+                PersianVoice::PokkaMana
+                    | PersianVoice::PocketV2
+                    | PersianVoice::Mana
+                    | PersianVoice::Parisa
             ) {
                 let spec = voice.download_spec().unwrap();
                 assert!(
@@ -1335,7 +1360,10 @@ mod tests {
                     .expect("tiny-ava and pocket voices have a download spec");
                 assert_eq!(spec.url, voice.url());
                 let (url, size, sha256) = match voice {
-                    PersianVoice::PocketV2 | PersianVoice::Mana | PersianVoice::Parisa => {
+                    PersianVoice::PokkaMana
+                    | PersianVoice::PocketV2
+                    | PersianVoice::Mana
+                    | PersianVoice::Parisa => {
                         assert!(spec.url.starts_with("https://huggingface.co/"));
                         assert!(spec.size > 0);
                         assert_eq!(spec.sha256.len(), 64);

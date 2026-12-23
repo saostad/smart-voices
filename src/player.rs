@@ -97,6 +97,23 @@ impl Synth for PocketEngine {
     }
 }
 
+impl Synth for crate::pokka::Pokka {
+    fn synthesize(&mut self, text: &str, _: &str, speed: f32) -> Result<SynthesizedAudio, String> {
+        let mut samples = Vec::new();
+        self.speak(
+            text,
+            speed,
+            &crate::pocket::speech_updates::current(),
+            &|| false,
+            &mut |chunk| samples.extend_from_slice(chunk),
+        )?;
+        Ok(SynthesizedAudio {
+            samples,
+            sample_rate: self.rate(),
+        })
+    }
+}
+
 impl Synth for TinyAvaEngine {
     fn synthesize(
         &mut self,
@@ -170,6 +187,10 @@ pub fn load_persian_engine(
     voice: PersianVoice,
 ) -> Result<Box<dyn Synth>, String> {
     match voice {
+        PersianVoice::PokkaMana => {
+            crate::pokka::Pokka::open(&models_root.join(voice.dir_name()).join(voice.model_file()))
+                .map(|v| Box::new(v) as Box<dyn Synth>)
+        }
         PersianVoice::ManaDariush => crate::local_voice::load(&models_root.join(voice.dir_name())),
         PersianVoice::Parisa => {
             TinyAvaEngine::parisa(&models_root.join(voice.dir_name()).join(voice.model_file()))

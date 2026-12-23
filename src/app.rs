@@ -512,6 +512,7 @@ struct App {
 /// Persian model families shown in `Settings → Persian → Model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PersianModel {
+    Pokka,
     TinyAvaV2,
     PocketV2,
     PocketV1,
@@ -519,10 +520,17 @@ enum PersianModel {
 }
 
 impl PersianModel {
-    const ALL: [Self; 4] = [Self::TinyAvaV2, Self::PocketV2, Self::PocketV1, Self::Piper];
+    const ALL: [Self; 5] = [
+        Self::TinyAvaV2,
+        Self::Pokka,
+        Self::PocketV2,
+        Self::PocketV1,
+        Self::Piper,
+    ];
 
     fn from_voice(voice: PersianVoice) -> Self {
         match voice {
+            PersianVoice::PokkaMana => Self::Pokka,
             PersianVoice::PocketV2 | PersianVoice::PocketDariush => Self::PocketV2,
             PersianVoice::Mana
             | PersianVoice::Parisa
@@ -539,6 +547,7 @@ impl PersianModel {
 
     fn menu_label(self) -> &'static str {
         match self {
+            Self::Pokka => "Pokka · Mana (~487 MB)",
             Self::TinyAvaV2 => "Tiny Ava v2 (~36 MB)",
             Self::PocketV2 => "Pocket v2 (~230 MB)",
             Self::PocketV1 => "Pocket v1 (~230 MB)",
@@ -2721,6 +2730,7 @@ impl App {
             return;
         }
         let voice = match model {
+            PersianModel::Pokka => PersianVoice::PokkaMana,
             PersianModel::TinyAvaV2 => PersianVoice::Mana,
             PersianModel::PocketV2 => PersianVoice::PocketV2,
             PersianModel::PocketV1 => PersianVoice::Pocket,
@@ -3469,6 +3479,7 @@ fn english_menu_title(model: ModelVariant, voice_name: &str) -> String {
 /// Dynamic title of `Settings → Persian (…)`.
 fn persian_menu_title(voice: PersianVoice) -> String {
     match voice {
+        PersianVoice::PokkaMana => "Persian (Pokka · Mana)".into(),
         PersianVoice::Mana => "Persian (Tiny Ava v2 · Mana)".into(),
         PersianVoice::Parisa => "Persian (Tiny Ava v2 · Parisa)".into(),
         PersianVoice::AvaDariush => "Persian (Tiny Ava v2 · Dariush · Fast)".into(),
@@ -3484,6 +3495,7 @@ fn persian_menu_title(voice: PersianVoice) -> String {
 fn persian_voice_menu_state(voice: PersianVoice) -> (&'static str, bool) {
     match PersianModel::from_voice(voice) {
         PersianModel::PocketV2 => ("Voice (Pocket v2)", true),
+        PersianModel::Pokka => ("Voice · Mana", false),
         PersianModel::TinyAvaV2 => ("Voice (Tiny Ava v2)", true),
         PersianModel::PocketV1 => ("Voice: Default (built-in)", false),
         PersianModel::Piper => ("Voice (Piper)", true),

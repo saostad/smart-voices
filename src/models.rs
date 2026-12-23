@@ -62,7 +62,8 @@ impl ModelId {
         match self {
             Self::English(variant) => variant.label(),
             Self::Persian(
-                voice @ (PersianVoice::Mana
+                voice @ (PersianVoice::PokkaMana
+                | PersianVoice::Mana
                 | PersianVoice::Parisa
                 | PersianVoice::AvaDariush
                 | PersianVoice::PocketDariush

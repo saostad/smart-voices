@@ -1,0 +1,15 @@
+{
+  "max_tokens": 140,
+  "sentence_ms": 220,
+  "paragraph_ms": 450,
+  "buffer_ms": 1000,
+  "fade_ms": 5,
+  "spellings": {
+    "?ebi": "اِبی",
+    "dornA": "دُرنا",
+    "jorjiyA": "جُرجیا",
+    "qomeySi": "قُمِیشی",
+    "bezan": "بِزَن",
+    "berim": "بِریم"
+  }
+}

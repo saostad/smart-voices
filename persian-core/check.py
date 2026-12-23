@@ -42,9 +42,10 @@ if __name__ == '__main__':
     parser.add_argument('library', type=Path)
     parser.add_argument('--pocket', type=Path)
     parser.add_argument('--ava', type=Path)
+    parser.add_argument('--pokka', type=Path)
     args = parser.parse_args()
-    if not (args.pocket or args.ava):
-        parser.error('Supply a Pocket or Tiny Ava model')
+    if not (args.pocket or args.ava or args.pokka):
+        parser.error('Supply a Pocket, Tiny Ava or Pokka model')
     lib = c.CDLL(str(args.library.resolve()))
     lib.dorna_open.argtypes = [text,c.c_int,text,c.POINTER(pointer)]
     lib.dorna_speak.argtypes = [pointer,text,text,c.c_float,c.c_int,callback]
@@ -52,6 +53,6 @@ if __name__ == '__main__':
     assert lib.dorna_abi() == 1
     lib.dorna_revision.restype = text
     assert lib.dorna_revision().decode() == os.environ['DORNA_CORE_ID']
-    for family, model in enumerate([args.pocket,args.ava], 1):
+    for family, model in enumerate([args.pocket,args.ava,args.pokka], 1):
         if model:
             check(lib, family, model)

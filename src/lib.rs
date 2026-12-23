@@ -22,6 +22,7 @@ pub mod phonon;
 pub mod pipeline;
 pub mod player;
 pub mod pocket;
+pub mod pokka;
 mod preview;
 pub mod pronounce;
 pub mod reader;

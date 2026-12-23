@@ -309,6 +309,80 @@ fn hints(req: &Request, words: &[&str]) -> Vec<Option<String>> {
     result
 }
 
+fn with_dictionary<T>(collect: impl FnOnce(&Request) -> T) -> Result<T, EngineError> {
+    REQUEST.with(|req| -> Result<_, EngineError> {
+        if let Some(r) = req.borrow().as_ref() {
+            return Ok(collect(r));
+        }
+        #[cfg(dorna_mobile)]
+        return Ok(collect(&Request::default()));
+        #[cfg(not(dorna_mobile))]
+        {
+            let path = crate::settings::settings_path()
+                .ok_or_else(|| {
+                    EngineError::PocketData("Cannot locate the settings folder.".into())
+                })?
+                .with_file_name(FILE);
+            let dict = Dictionary::load(&path).map_err(EngineError::PocketData)?;
+            Ok(collect(&Request {
+                dict,
+                ..Default::default()
+            }))
+        }
+    })
+}
+
+// Pokka takes Persian spelling rather than Pocket phonemes. Apply a hint only
+// when its reading has a matching written form, preserving explicit vowels.
+pub(crate) fn pokka_text(
+    text: &str,
+    profile: &crate::pocket::speech::Profile,
+    spellings: &HashMap<String, String>,
+) -> Result<String, String> {
+    let text = crate::latin_fa::persianize(text).text;
+    let mut rendered = String::new();
+    with_dictionary(|req| {
+        for clause in text.split_inclusive(['،', '؛', ':', ',', '.', '!', '؟', '?', '\n']) {
+            let parts: Vec<_> = clause.split_whitespace().collect();
+            let words: Vec<_> = parts
+                .iter()
+                .map(|w| w.trim_matches(|c| !is_persian_letter(c) && !diacritic(c)))
+                .collect();
+            let clean: Vec<_> = words.iter().map(|s| basic(s)).collect();
+            let keys: Vec<_> = clean.iter().map(String::as_str).collect();
+            let choices = hints(req, &keys);
+            let mut tail = clause;
+            for (i, part) in parts.iter().enumerate() {
+                let (space, rest) = tail.split_once(part).expect("word came from this clause");
+                rendered.push_str(space);
+                tail = rest;
+                let word = words[i];
+                let ph = choices[i].clone().or_else(|| profile.reading(word));
+                let replacement = ph.as_ref().and_then(|v| {
+                    spellings.get(v).map(String::as_str).or_else(|| {
+                        MARKED
+                            .iter()
+                            .find(|(spelling, p)| *p == v && basic(spelling) == word)
+                            .map(|p| p.0)
+                    })
+                });
+                if let Some(v) = replacement.filter(|v| {
+                    !word.is_empty()
+                        && !word.chars().any(diacritic)
+                        && basic(v).replace('و', "") == word.replace('و', "")
+                }) {
+                    rendered.push_str(&part.replacen(word, v, 1));
+                } else {
+                    rendered.push_str(part)
+                }
+            }
+            rendered.push_str(tail);
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(rendered)
+}
+
 fn diacritic(c: char) -> bool {
     matches!(c, 'َ' | 'ِ' | 'ُ' | 'ّ' | 'ْ')
 }
@@ -588,26 +662,7 @@ pub(crate) fn pronounce_windows(
         }
         result
     };
-    let fixed = REQUEST.with(|req| -> Result<_, EngineError> {
-        if let Some(r) = req.borrow().as_ref() {
-            return Ok(collect(r));
-        }
-        #[cfg(dorna_mobile)]
-        return Ok(collect(&Request::default()));
-        #[cfg(not(dorna_mobile))]
-        {
-            let path = crate::settings::settings_path()
-                .ok_or_else(|| {
-                    EngineError::PocketData("Cannot locate the settings folder.".into())
-                })?
-                .with_file_name(FILE);
-            let dict = Dictionary::load(&path).map_err(EngineError::PocketData)?;
-            Ok(collect(&Request {
-                dict,
-                ..Default::default()
-            }))
-        }
-    })?;
+    let fixed = with_dictionary(collect)?;
     let mut readings = Vec::with_capacity(windows.len());
     let mut offset = 0;
     for (window, part) in windows.iter().zip(parts) {

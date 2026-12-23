@@ -13,7 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "assets/persian"
 TRAIN = ROOT / "training/persian"
-SHARED = ("src/persian.rs", "src/lang.rs", "src/latin_fa.rs", "src/tiny_ava.rs",
+SHARED = ("src/persian.rs", "src/lang.rs", "src/latin_fa.rs", "src/tiny_ava.rs", "src/pokka.rs",
           "src/pocket/*.rs", "assets/ge2pe/*.onnx", "assets/latin_fa.tsv",
           "assets/persian/*", "persian-core/src/*.rs", "persian-core/Cargo.*",
           "persian-core/build.rs", "persian-core/android.sh")
@@ -25,7 +25,7 @@ def digest(paths, context=None):
         result.update(path.relative_to(ROOT).as_posix().encode() + b"\0")
         source = context if path == DATA / "context.json" and context else path
         data = source.read_bytes()
-        if path.suffix != ".onnx":
+        if path.suffix not in (".onnx", ".safetensors"):
             data = data.replace(b"\r\n", b"\n")
         result.update(hashlib.sha256(data).digest())
     return result.hexdigest()
