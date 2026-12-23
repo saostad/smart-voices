@@ -45,6 +45,10 @@ impl SpeechChunker {
         Self::default()
     }
 
+    pub(crate) fn fits_single_chunk(&self, text: &str) -> bool {
+        text.chars().count() <= self.max_characters
+    }
+
     /// Chunker with custom limits (chars, not bytes). The second chunk uses
     /// `max_characters` (the old "first vs rest" shape, kept for tests); the
     /// chunk-1 natural break is off so the old expectations hold.

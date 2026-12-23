@@ -189,6 +189,24 @@ fn prepare(
             ));
         }
     }
+    // The local converter takes sentence boundaries with the complete prompt.
+    // An early split for streaming would reset its prosody at the first comma.
+    // Validate each language before joining and preserve the normal length limit.
+    if chunks.len() > 1
+        && matches!(request.input, Input::Plain)
+        && request.language == Language::Fa
+        && request.voice.as_deref() == Some(crate::engine::PersianVoice::ManaDariush.id())
+        && crate::chunk::SpeechChunker::new().fits_single_chunk(&request.text)
+    {
+        return Ok(vec![crate::chunk::SpeechChunk {
+            text: request
+                .text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            pause_after: crate::sanitize::SpeechPause::None,
+        }]);
+    }
     Ok(chunks)
 }
 fn request_settings(defaults: &Settings, request: &Speak) -> Result<Settings, ApiError> {
@@ -1998,6 +2016,31 @@ mod tests {
         );
         assert!(allowed.starts_with("HTTP/1.1 200"), "{allowed}");
     }
+    #[test]
+    fn local_mana_receives_intact_persian_prompts() {
+        let prompts = [
+            "سلام. از رادیو دورنا، اخبار ساعت پنج به وقت آتلانتا رو می‌شنوید.",
+            "چهارشنبه، ساعت پنج و ربع بعدازظهر، پارک ایالتی تلولا گورج میزبان برنامهٔ پیاده‌روی زیر نور ماه کامل است.",
+        ];
+        for text in prompts {
+            let mut request: Speak = serde_json::from_value(json!({
+                "text": text, "input": "plain", "language": "fa", "voice": "mana-dariush"
+            }))
+            .unwrap();
+            let read = |r: &Speak| prepare(r, &crate::pronounce::Pronunciations::with_defaults());
+            let chunks = read(&request).unwrap();
+            assert_eq!(chunks.len(), 1);
+            assert_eq!(chunks[0].text, text);
+            request.text = text.repeat(10);
+            assert!(read(&request).unwrap().len() > 1);
+            request.text = format!("{text} Hello.");
+            assert!(read(&request).is_err());
+            request.text = text.into();
+            request.voice = Some("pocket-v2".into());
+            assert!(read(&request).unwrap().len() > 1);
+        }
+    }
+
     #[test]
     fn speak_rejects_unknown_model_and_bad_pause_length() {
         let settings = Settings::default();
