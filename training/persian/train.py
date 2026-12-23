@@ -1,10 +1,9 @@
-"""Train the contextual Persian G2P component with only Python's standard library."""
+"""Train the contextual Persian G2P component from the pinned public split."""
 import argparse
 import collections
 import csv
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 import urllib.request
@@ -49,30 +48,63 @@ def features(tokens, i, radius):
 
 
 def build(rows, config):
-    total = collections.defaultdict(collections.Counter)
-    freq = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
+    import numpy as np
+    from sklearn.feature_extraction import DictVectorizer
+    from sklearn.linear_model import LogisticRegression
+    from threadpoolctl import threadpool_limits
+
+    grouped = collections.defaultdict(list)
+    counts = collections.defaultdict(collections.Counter)
     for word, label, tokens, weight in rows:
-        total[word][label] += weight
-        for f in set(features(tokens, tokens.index(word), config["radius"])):
-            freq[word][f][label] += weight
-    model = {}
-    for word, counts in total.items():
-        labels = sorted(k for k, n in counts.items() if n >= config["min_examples"])
-        if len(labels) < 2:
-            continue
-        x, alpha = {}, config["smoothing"]
-        for f, c in freq[word].items():
-            if sum(c[k] for k in labels) >= config["min_feature_count"]:
-                # Center over readings: a context absent for every class has no vote.
-                logp = [math.log((c[k]+alpha)/(counts[k]+2*alpha)) for k in labels]
-                weight = config["bag_weight"] if f.startswith("*") else 1.0
-                x[f] = [round(weight * (p - min(logp)), 3) for p in logp]
-        model[word] = {"labels": labels, "prior": [round(math.log(counts[k]), 3) for k in labels],
-                       "features": x}
-    return model
+        counts[word][label] += weight
+        grouped[word].append((tokens, label, weight))
+
+    model, majorities = {}, {}
+    with threadpool_limits(limits=1):
+        for word, examples in grouped.items():
+            labels = sorted(k for k, n in counts[word].items() if n >= config["min_examples"])
+            if len(labels) < 2:
+                continue
+            majorities[word] = max(labels, key=counts[word].get)
+            X, y, weights = [], [], []
+            freq = collections.Counter()
+            for tokens, label, weight in examples:
+                if label not in labels:
+                    continue
+                keys = set(features(tokens, tokens.index(word), config["radius"]))
+                freq.update(keys)
+                X.append(keys)
+                y.append(labels.index(label))
+                weights.append(weight)
+
+            def scale(key):
+                return config["bag_weight"] if key.startswith("*") else 1.0
+
+            vectorizer = DictVectorizer(dtype=np.float64)
+            matrix = vectorizer.fit_transform(
+                {k: scale(k) for k in keys if freq[k] >= config["min_feature_count"]}
+                for keys in X
+            )
+            fit = LogisticRegression(alpha=config["alpha"], solver="lbfgs",
+                                     max_iter=config["max_iterations"], tol=config["tolerance"])
+            fit.fit(matrix, np.asarray(y), sample_weight=weights)
+            coef, prior = fit.coef_, fit.intercept_
+            # Binary fits have just one logit. Symmetric scores preserve the margin.
+            if len(labels) == 2:
+                coef = np.vstack([-coef, coef]) * .5
+                prior = np.r_[-prior, prior] * .5
+            # Fold feature scaling into weights so runtime scoring stays additive.
+            votes = {}
+            for key, index in vectorizer.vocabulary_.items():
+                scores = coef[:, index] * scale(key)
+                scores = np.round(scores - scores.min(), 3)
+                if scores.max() > config["weight_floor"]:
+                    votes[key] = scores.tolist()
+            model[word] = dict(labels=labels, prior=prior.round(4).tolist(), features=votes)
+    return model, majorities
 
 
-def evaluate(model, test, config):
+def evaluate(model, majorities, test, config):
     total = right = selected = hits = baseline = 0
     for word, label, tokens in test:
         if word not in model:
@@ -80,7 +112,7 @@ def evaluate(model, test, config):
         entry = model[word]
         scores = entry["prior"].copy()
         labels = entry["labels"]
-        baseline += labels[scores.index(max(scores))] == label
+        baseline += majorities[word] == label
         for f in sorted(set(features(tokens, tokens.index(word), config["radius"]))):
             if f in entry["features"]:
                 scores = [a+b for a, b in zip(scores, entry["features"][f], strict=True)]
@@ -143,8 +175,8 @@ def train(args):
                 raise ValueError("A custom example is in the test split. Use a new sentence.")
             yield word, label, tokens, cfg["example_weight"]
     count = len(seen)
-    model = build(rows(), cfg)
-    result = evaluate(model, test, cfg)
+    model, majorities = build(rows(), cfg)
+    result = evaluate(model, majorities, test, cfg)
     if not result["confident"] or result["correct"] <= result["majority_correct"]:
         raise ValueError("Training did not beat the majority baseline")
     result.update(training_sentences=len(seen)-count, words=len(model), test_candidates=len(test))

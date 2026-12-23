@@ -2,10 +2,12 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,10 +35,14 @@ def revision(context=None):
     return digest((p for pattern in SHARED for p in ROOT.glob(pattern) if p.is_file()), context)
 
 
+def training_id():
+    return digest(TRAIN / name for name in ("config.json", "train.py", "examples.tsv", "requirements.txt"))
+
+
 def train(cache, output=None):
     # Only committed public examples enter CI. The private corrections file
     # supported by train.py is deliberately never passed to this job.
-    inputs = digest(TRAIN / name for name in ("config.json", "train.py", "examples.tsv"))
+    inputs = training_id()
     baseline = json.loads((TRAIN / "snapshot.json").read_text())
     current = DATA / "context.json"
     if inputs == baseline["inputs"]:
@@ -45,8 +51,25 @@ def train(cache, output=None):
         return current
     cache.mkdir(parents=True, exist_ok=True)
     generated = cache / (inputs + ".json")
-    subprocess.run([sys.executable, str(TRAIN / "train.py"), "--data", str(cache / "data"),
-                    "--output", str(generated)], check=True)
+    command = [str(TRAIN / "train.py"), "--data", str(cache / "data"), "--output", str(generated)]
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # Only a change to public training inputs needs the scientific stack.
+        # Use the hosted runner's Python 3.12 in an isolated build environment.
+        tools = Path(os.environ["RUNNER_TOOL_CACHE"]) / "Python"
+        exe = "python.exe" if os.name == "nt" else "bin/python3"
+        arch = os.environ["RUNNER_ARCH"].lower()
+        python = sorted(tools.glob(f"3.12.*/{arch}/{exe}"))
+        if not python:
+            raise RuntimeError("Python 3.12 is required for Persian training on the release runner")
+        with tempfile.TemporaryDirectory() as env:
+            subprocess.run([str(python[-1]), "-m", "venv", env], check=True)
+            interpreter = Path(env) / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            subprocess.run([str(interpreter), "-m", "pip", "install", "-r",
+                            str(TRAIN / "requirements.txt")], check=True)
+            subprocess.run([str(interpreter), *command], check=True)
+    else:
+        interpreter = os.environ.get("DORNA_TRAIN_PYTHON", sys.executable)
+        subprocess.run([interpreter, *command], check=True)
     result = json.loads(generated.read_bytes())["metrics"]
     reference = json.loads(current.read_bytes())["metrics"]
     if result["correct"] * reference["test"] < reference["correct"] * result["test"]:

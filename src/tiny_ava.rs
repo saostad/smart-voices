@@ -714,6 +714,34 @@ fn split_items_to_budget(
     out
 }
 
+// Supply the trained duration and pitch tensors when opening the pinned graph.
+// No second copy of the ONNX file or voice conversion on the phone.
+#[derive(serde::Deserialize)]
+struct ManaHeads {
+    base_sha256: String,
+    initializers: std::collections::BTreeMap<String, ManaTensor>,
+}
+
+#[derive(serde::Deserialize)]
+struct ManaTensor {
+    shape: Vec<usize>,
+    values: Vec<f32>,
+}
+
+fn mana_heads() -> Result<ManaHeads, EngineError> {
+    let heads: ManaHeads = serde_json::from_str(include_str!("../assets/persian/mana-heads.json"))
+        .map_err(|e| EngineError::PocketData(format!("Invalid Mana weights: {e}")))?;
+    let models: serde_json::Value =
+        serde_json::from_str(include_str!("../assets/persian/models.json"))
+            .map_err(|e| EngineError::PocketData(format!("Invalid Mana manifest: {e}")))?;
+    if models["tiny-ava-v2"]["sha256"] != heads.base_sha256 || heads.initializers.is_empty() {
+        return Err(EngineError::PocketData(
+            "Mana weights require the matching Tiny Ava v2 release".into(),
+        ));
+    }
+    Ok(heads)
+}
+
 /// Loaded Tiny Ava v2 (Mana) Persian TTS engine on ONNX Runtime.
 pub struct TinyAvaEngine {
     session: Session,
@@ -737,12 +765,19 @@ impl TinyAvaEngine {
             return Err(EngineError::MissingModel(file));
         }
         let env = ort_environment()?;
-        let session = Session::builder(env)
+        let mut builder = Session::builder(env)
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?
             .with_intra_threads(thread_count().min(4))
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?
             .with_flush_to_zero()
-            .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?
+            .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?;
+        for (name, tensor) in mana_heads()?.initializers {
+            let value = tensor_f32(tensor.shape, tensor.values)?.into_dyn();
+            builder = builder
+                .with_initializer(name, value)
+                .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?;
+        }
+        let session = builder
             .commit_from_file(&file)
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir, err.to_string()))?;
         let g2p = G2p::load()?;
@@ -1219,6 +1254,24 @@ mod tests {
         assert!((n_slow - 0.75).abs() < 1e-6);
         assert!((n_slow * r_slow - 0.5).abs() < 1e-5);
         assert_eq!(decompose_speed(f32::NAN), (1.0, 1.0));
+    }
+
+    #[test]
+    fn mana_weights_match_the_pinned_graph() {
+        let heads = mana_heads().unwrap();
+        let tensors = [
+            ("model.duration.out.bias", &[2][..]),
+            ("model.prosody_head.bias", &[3][..]),
+            ("onnx::MatMul_2985", &[128, 2][..]),
+            ("onnx::MatMul_3037", &[256, 3][..]),
+        ];
+        assert_eq!(heads.initializers.len(), tensors.len());
+        for (name, shape) in tensors {
+            let tensor = &heads.initializers[name];
+            assert_eq!(tensor.shape, shape);
+            assert_eq!(tensor.values.len(), shape.iter().product::<usize>());
+            assert!(tensor.values.iter().all(|x| x.is_finite()));
+        }
     }
 
     #[test]

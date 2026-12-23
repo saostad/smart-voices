@@ -620,6 +620,15 @@ mod tests {
     }
 
     #[test]
+    fn two_readings_of_shekar_in_one_sentence() {
+        let words: Vec<_> = "شکر خدا برای پخت این کیک شکر کافی داریم"
+            .split_whitespace()
+            .collect();
+        assert_eq!(predict(&words, 0).as_deref(), Some("Sokr"));
+        assert_eq!(predict(&words, 6).as_deref(), Some("Sekar"));
+    }
+
+    #[test]
     fn disambiguates_news_without_changing_other_meanings() {
         for (sentence, key, expected) in [
             ("پایان جنگ فرسایشی", "جنگ", "jang"),

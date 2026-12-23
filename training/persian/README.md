@@ -8,22 +8,23 @@ datasets:
 - MahtaFetrat/HomoRich-G2P-Persian
 ---
 
-# Dorna G2P 2
+# Dorna G2P 3
 
 A Persian homograph classifier for [Smart Voices](https://github.com/saostad/smart-voices).
 It chooses phonemes for 286 ambiguous spellings in context. A base grapheme-to-phoneme engine still supplies ordinary words and low-confidence readings. Use Pocket v2 or Tiny Ava to synthesize speech. The acoustic model stays separate.
 
 ## Training and evaluation
 
-The [HomoRich dataset](https://huggingface.co/datasets/MahtaFetrat/HomoRich-G2P-Persian) is used with its recommended train and test split. See config.json for the pinned revision, SHA-256 digests and hyperparameters. The trainer keeps a target only when it occurs once, removes duplicate train sentences and excludes tokenized test sentences from training. There were 357,377 retained source sentences plus 51 weighted examples covering colloquial speech, singers and ambiguous terms. A per-spelling naive Bayes classifier scores nearby words, immediate neighbours, adjacent word pairs and sentence boundaries. The trainer discounts individual context words shared by multiple overlapping features. We selected the weights on a validation subset of the training split (first SHA-256 byte of space-joined UTF-8 tokens below 26), then refit on the entire training split.
+The [HomoRich dataset](https://huggingface.co/datasets/MahtaFetrat/HomoRich-G2P-Persian) is used with its recommended train and test split. See config.json for the pinned revision, SHA-256 digests and hyperparameters. The trainer keeps a target only when it occurs once, removes duplicate train sentences and excludes tokenized test sentences from training. There were 357,377 retained source sentences plus 51 weighted examples covering colloquial speech, singers and ambiguous terms. A per-spelling logistic regression classifier scores nearby words, immediate neighbours, adjacent word pairs and sentence boundaries. The trainer discounts individual context words shared by multiple overlapping features. We selected the weights on a validation subset of the training split (first SHA-256 byte of space-joined UTF-8 tokens below 26), then refit on the entire training split.
 
-Of 93,595 eligible deduplicated test cases, 93,570 had a model entry. Choosing the most frequent training reading got 53,511 correct. The contextual classifier got 87,516 correct (93.53%), up from 87,342 with the previous classifier. At the deployment margin, it handled 69,268 cases with 68,492 correct (98.88%). Accuracy describes reading selection on these targets only. The other cases go to the existing G2P engine. No acoustic quality or speaker similarity was measured. The artist and phrase dictionaries are curated starting points and may need regional or personal adjustments.
+Of 93,595 eligible deduplicated test cases, 93,570 had a model entry. Choosing the most frequent training reading got 53,511 correct. The contextual classifier got 89,789 correct (95.96%), up from 87,516 with the previous classifier. At the deployment margin, it handled 72,498 cases with 72,081 correct (99.42%). Accuracy describes reading selection on these targets only. The other cases go to the existing G2P engine. No acoustic quality or speaker similarity was measured. The artist and phrase dictionaries are curated starting points and may need regional or personal adjustments.
 
 ## Reproduce
 
-Run with Python 3.11 or newer in this folder.
+Use Python 3.12 in a virtual environment in this folder. Set DORNA_TRAIN_PYTHON to its Python executable if Cargo uses a different interpreter. Building a verified snapshot does not require the training packages.
 
 ```sh
+python3 -m pip install -r requirements.txt
 python3 train.py --data /tmp/homorich --output /tmp/context.json
 ```
 
@@ -94,6 +95,12 @@ python3 persian-core/bundle.py train "$HOME/.cache/dorna-training"
 cargo test
 bash persian-core/android.sh
 ```
+
+### Mana duration and pitch
+
+[Tensor overrides](../../assets/persian/mana-heads.json) adapt [Tiny Ava v2 by mehdi-hf](https://huggingface.co/mehdi-hf/tiny-ava/tree/3640815e1b1b428421b48f4a4b760e678f27dd39), distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The changes affect the first output of the duration and prosody projections (386 trained coefficients including biases). Training used aligned speech from [Farsi ASR](https://huggingface.co/datasets/farsi-asr/farsi-asr-dataset/tree/59f14ee2ffce2f9e454d80f2b6d29016dd513492/radio), archive Iran_Dastavard_Iran_SalamSobhBekheir. Recording groups were kept separate across training, validation and testing. No private speaker reference is included.
+
+The desktop and Android libraries bind the four tensors when opening the original graph. Replacing those tensors in the original ONNX yields SHA-256 d4b3f70491f88447589cf494d770393b858b999fa02e3fb21187e83c35ff91f8. Keep the model digest and initializer names in sync when changing the base model.
 
 For a new acoustic checkpoint, publish a compatible ONNX file first, then
 update its URL, size and SHA-256 in `assets/persian/models.json`. Prefer an
