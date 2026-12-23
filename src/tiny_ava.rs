@@ -51,6 +51,7 @@ const V2_IDS: [i64; SYMBOLS.len()] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 43, 42, 23,
     24, 27, 28, 29, 30, 44, 31, 39, 40, 32, 33, 35, 45, 37, 79, 80, 81, 51, 82, 83,
 ];
+const PARISA: i64 = 0;
 const MANA: i64 = 2;
 fn punct_id(c: char) -> Option<i64> {
     match c {
@@ -742,8 +743,68 @@ fn mana_heads() -> Result<ManaHeads, EngineError> {
     Ok(heads)
 }
 
-/// Loaded Tiny Ava v2 (Mana) Persian TTS engine on ONNX Runtime.
+/// Local voices contain data only. AVA1 cannot replace the phoneme,
+/// duration or pronunciation layers, point at another file or run a graph.
+/// The tensor order and dimensions are part of the pinned v2 ONNX interface.
+const VOICE_HEADS: [(&str, &[usize]); 4] = [
+    ("onnx::MatMul_3157", &[256, 98]),
+    ("model.vocoder.harmonic.bias", &[98]),
+    ("onnx::MatMul_3178", &[256, 36]),
+    ("model.vocoder.noise.bias", &[36]),
+];
+
+fn apply_voice(raw: &[u8], heads: &mut ManaHeads) -> Result<(i64, f32), EngineError> {
+    let invalid = || {
+        EngineError::PocketData(
+            "Incompatible Tiny Ava voice. Reinstall the voice for this model.".into(),
+        )
+    };
+    // magic, base model digest in ASCII, speaker id, log-F0 offset, little-endian weights
+    let header = raw.get(..73).ok_or_else(invalid)?;
+    if &header[..4] != b"AVA1" || &header[4..68] != heads.base_sha256.as_bytes() {
+        return Err(invalid());
+    }
+    let speaker = i64::from(header[68]);
+    let shift = f32::from_le_bytes(header[69..73].try_into().map_err(|_| invalid())?);
+    let mut payload = &raw[73..];
+    if speaker == PARISA && shift == PITCH_SHIFT && payload.is_empty() {
+        return Ok((speaker, shift));
+    }
+    if speaker != MANA || !shift.is_finite() || shift.abs() > std::f32::consts::LN_2 {
+        return Err(invalid());
+    }
+    for (name, shape) in VOICE_HEADS {
+        let size = shape.iter().product::<usize>() * size_of::<f32>();
+        let (bytes, rest) = payload.split_at_checked(size).ok_or_else(invalid)?;
+        payload = rest;
+        let values: Vec<_> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
+            .collect();
+        if !values.iter().all(|v| v.is_finite()) {
+            return Err(invalid());
+        }
+        heads.initializers.insert(
+            name.into(),
+            ManaTensor {
+                shape: shape.to_vec(),
+                values,
+            },
+        );
+    }
+    if !payload.is_empty() {
+        return Err(invalid());
+    }
+    Ok((speaker, shift))
+}
+
+/// Loaded Tiny Ava v2 Persian TTS engine on ONNX Runtime.
 pub struct TinyAvaEngine {
+    speaker: i64,
+    pitch_shift: f32,
     session: Session,
     g2p: G2p,
 }
@@ -759,6 +820,41 @@ impl TinyAvaEngine {
     }
 
     pub fn from_file(path: &Path) -> Result<Self, EngineError> {
+        let mut heads = mana_heads()?;
+        if path.extension().is_some_and(|x| x == "ava") {
+            let bytes = std::fs::read(path)
+                .map_err(|e| EngineError::TinyAvaLoadFailed(path.into(), e.to_string()))?;
+            let (speaker, shift) = apply_voice(&bytes, &mut heads)?;
+            let root = path
+                .parent()
+                .and_then(Path::parent)
+                .ok_or_else(|| EngineError::MissingModel(path.into()))?;
+            let models: serde_json::Value = serde_json::from_str(include_str!(
+                "../assets/persian/models.json"
+            ))
+            .map_err(|e| EngineError::PocketData(format!("Invalid Tiny Ava manifest: {e}")))?;
+            let directory = if models["tiny-ava-v2"]["original"] == heads.base_sha256 {
+                "tiny-ava-v2".to_owned()
+            } else {
+                format!("tiny-ava-v2-{}", heads.base_sha256)
+            };
+            let base = root.join(directory).join("tiny-ava-v2.onnx");
+            return Self::open(&base, heads, speaker, shift);
+        }
+        Self::open(path, heads, MANA, PITCH_SHIFT)
+    }
+
+    #[cfg(not(dorna_mobile))]
+    pub fn parisa(path: &Path) -> Result<Self, EngineError> {
+        Self::open(path, mana_heads()?, PARISA, PITCH_SHIFT)
+    }
+
+    fn open(
+        path: &Path,
+        heads: ManaHeads,
+        speaker: i64,
+        pitch_shift: f32,
+    ) -> Result<Self, EngineError> {
         let file = path.to_owned();
         let dir = path.parent().unwrap_or(path).to_owned();
         if !file.exists() {
@@ -771,7 +867,7 @@ impl TinyAvaEngine {
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?
             .with_flush_to_zero()
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir.clone(), err.to_string()))?;
-        for (name, tensor) in mana_heads()?.initializers {
+        for (name, tensor) in heads.initializers {
             let value = tensor_f32(tensor.shape, tensor.values)?.into_dyn();
             builder = builder
                 .with_initializer(name, value)
@@ -781,7 +877,12 @@ impl TinyAvaEngine {
             .commit_from_file(&file)
             .map_err(|err| EngineError::TinyAvaLoadFailed(dir, err.to_string()))?;
         let g2p = G2p::load()?;
-        Ok(Self { session, g2p })
+        Ok(Self {
+            session,
+            g2p,
+            speaker,
+            pitch_shift,
+        })
     }
 
     /// Output sample rate in Hz (24000).
@@ -844,7 +945,7 @@ impl TinyAvaEngine {
             ),
             (
                 Cow::Borrowed("voice"),
-                tensor_i64(vec![1], vec![MANA])?.into(),
+                tensor_i64(vec![1], vec![self.speaker])?.into(),
             ),
             (
                 Cow::Borrowed("speed"),
@@ -852,7 +953,7 @@ impl TinyAvaEngine {
             ),
             (
                 Cow::Borrowed("pitch_shift"),
-                tensor_f32(vec![1], vec![PITCH_SHIFT])?.into(),
+                tensor_f32(vec![1], vec![self.pitch_shift])?.into(),
             ),
             (
                 Cow::Borrowed("pitch_range"),
@@ -1254,6 +1355,30 @@ mod tests {
         assert!((n_slow - 0.75).abs() < 1e-6);
         assert!((n_slow * r_slow - 0.5).abs() < 1e-5);
         assert_eq!(decompose_speed(f32::NAN), (1.0, 1.0));
+    }
+
+    #[test]
+    fn personal_voices_share_pronunciation_and_reject_wrong_weights() {
+        let mut h = mana_heads().unwrap();
+        let original = h.initializers.len();
+        let mut voice = format!("AVA1{}", h.base_sha256).into_bytes();
+        voice.extend([0; 5]);
+        assert_eq!(apply_voice(&voice, &mut h).unwrap(), (PARISA, 0.0));
+        assert_eq!(original, h.initializers.len());
+        voice[68] = MANA as u8;
+        assert!(apply_voice(&voice, &mut h).is_err());
+        voice[69..73].copy_from_slice(&(-0.45f32).to_le_bytes());
+        for (_, shape) in VOICE_HEADS {
+            voice.extend(vec![0u8; shape.iter().product::<usize>() * 4]);
+        }
+        assert_eq!(apply_voice(&voice, &mut h).unwrap(), (MANA, -0.45));
+        assert_eq!(original + VOICE_HEADS.len(), h.initializers.len());
+        assert!(apply_voice(&voice[..voice.len() - 1], &mut h).is_err());
+        voice[4] ^= 1;
+        assert!(apply_voice(&voice, &mut h).is_err());
+        voice[4] ^= 1;
+        voice[73..77].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(apply_voice(&voice, &mut h).is_err());
     }
 
     #[test]

@@ -219,6 +219,10 @@ pub enum PersianVoice {
     #[default]
     #[serde(rename = "tiny-ava-v2", alias = "tiny-ava")]
     Mana,
+    #[serde(rename = "tiny-ava-v2-parisa")]
+    Parisa,
+    #[serde(rename = "tiny-ava-v2-dariush")]
+    AvaDariush,
     /// Pocket TTS Farsi v2 (best quality).
     #[serde(rename = "pocket-v2")]
     PocketV2,
@@ -241,8 +245,10 @@ pub enum PersianVoice {
 }
 
 /// All Persian voices, in menu order (Tiny Ava first: it is the default).
-pub const PERSIAN_VOICES: [PersianVoice; 10] = [
+pub const PERSIAN_VOICES: [PersianVoice; 12] = [
     PersianVoice::Mana,
+    PersianVoice::Parisa,
+    PersianVoice::AvaDariush,
     PersianVoice::PocketV2,
     PersianVoice::PocketDariush,
     PersianVoice::ManaDariush,
@@ -302,6 +308,8 @@ impl PersianVoice {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "tiny-ava" | "tiny-ava-v2" => Some(Self::Mana),
+            "tiny-ava-v2-parisa" => Some(Self::Parisa),
+            "tiny-ava-v2-dariush" => Some(Self::AvaDariush),
             "pocket-v2-dariush" => Some(Self::PocketDariush),
             "mana-dariush" => Some(Self::ManaDariush),
             "pocket-v2" => Some(Self::PocketV2),
@@ -319,6 +327,8 @@ impl PersianVoice {
     pub fn id(self) -> &'static str {
         match self {
             Self::Mana => "tiny-ava-v2",
+            Self::Parisa => "tiny-ava-v2-parisa",
+            Self::AvaDariush => "tiny-ava-v2-dariush",
             Self::PocketDariush => "pocket-v2-dariush",
             Self::ManaDariush => "mana-dariush",
             Self::PocketV2 => "pocket-v2",
@@ -338,6 +348,8 @@ impl PersianVoice {
     pub fn short_label(self) -> &'static str {
         match self {
             Self::Mana => "Mana",
+            Self::Parisa => "Parisa",
+            Self::AvaDariush => "Dariush · Fast",
             Self::PocketDariush => "Dariush",
             Self::ManaDariush => "Dariush · Dorna",
             Self::PocketV2 => "Pocket v2",
@@ -355,6 +367,8 @@ impl PersianVoice {
     pub fn label(self) -> &'static str {
         match self {
             Self::Mana => "Tiny Ava v2 (Mana)",
+            Self::Parisa => "Tiny Ava v2 (Parisa)",
+            Self::AvaDariush => "Tiny Ava v2 (Dariush · Fast)",
             Self::PocketDariush => "Pocket v2 (Dariush)",
             Self::ManaDariush => "Tiny Ava v2 (Mana → Dariush)",
             Self::PocketV2 => "Pocket v2 (best quality)",
@@ -370,7 +384,8 @@ impl PersianVoice {
     /// Directory name under the models root.
     pub fn dir_name(self) -> &'static str {
         match self {
-            Self::Mana => &persian_model("tiny-ava-v2").directory,
+            Self::AvaDariush => self.id(),
+            Self::Mana | Self::Parisa => &persian_model("tiny-ava-v2").directory,
             Self::PocketDariush => "pocket-v2-dariush",
             Self::ManaDariush => "mana-dariush",
             Self::PocketV2 => &persian_model("pocket-farsi-v2").directory,
@@ -386,7 +401,8 @@ impl PersianVoice {
     /// ONNX model file name inside the model dir.
     pub fn model_file(self) -> &'static str {
         match self {
-            Self::Mana => "tiny-ava-v2.onnx",
+            Self::AvaDariush => "dariush.ava",
+            Self::Mana | Self::Parisa => "tiny-ava-v2.onnx",
             Self::PocketDariush => "dariush.onnx",
             Self::ManaDariush => "voice.json",
             Self::PocketV2 => "pocket-farsi-v2.onnx",
@@ -404,7 +420,8 @@ impl PersianVoice {
     /// `models::download`).
     pub fn url(self) -> &'static str {
         match self {
-            Self::Mana => persian_model("tiny-ava-v2").url,
+            Self::AvaDariush => "",
+            Self::Mana | Self::Parisa => persian_model("tiny-ava-v2").url,
             Self::PocketDariush => "",
             Self::ManaDariush => "",
             Self::PocketV2 => persian_model("pocket-farsi-v2").url,
@@ -435,6 +452,8 @@ impl PersianVoice {
     pub fn required_files(self) -> Vec<&'static str> {
         match self {
             Self::Mana
+            | Self::Parisa
+            | Self::AvaDariush
             | Self::ManaDariush
             | Self::PocketDariush
             | Self::Pocket
@@ -457,6 +476,8 @@ impl PersianVoice {
             Self::Ganji => "fa_IR-ganji-medium.onnx.json",
             Self::GanjiAdabi => "fa_IR-ganji_adabi-medium.onnx.json",
             Self::Mana
+            | Self::Parisa
+            | Self::AvaDariush
             | Self::ManaDariush
             | Self::PocketDariush
             | Self::Pocket
@@ -465,14 +486,23 @@ impl PersianVoice {
     }
 
     pub fn local_only(self) -> bool {
-        matches!(self, Self::PocketDariush | Self::ManaDariush)
+        matches!(
+            self,
+            Self::PocketDariush | Self::ManaDariush | Self::AvaDariush
+        )
     }
 
     /// True for the Piper voices (Tiny Ava and Pocket are handled by their own engines).
     pub fn is_piper(self) -> bool {
         !matches!(
             self,
-            Self::Mana | Self::ManaDariush | Self::PocketDariush | Self::Pocket | Self::PocketV2
+            Self::Mana
+                | Self::Parisa
+                | Self::AvaDariush
+                | Self::ManaDariush
+                | Self::PocketDariush
+                | Self::Pocket
+                | Self::PocketV2
         )
     }
 
@@ -481,7 +511,7 @@ impl PersianVoice {
     /// entry here (plus its `url`).
     pub fn download_spec(self) -> Option<DownloadSpec> {
         match self {
-            Self::Mana => Some(persian_model("tiny-ava-v2").spec()),
+            Self::Mana | Self::Parisa => Some(persian_model("tiny-ava-v2").spec()),
             Self::PocketV2 => Some(persian_model("pocket-farsi-v2").spec()),
             Self::Pocket => Some(DownloadSpec {
                 url: self.url(),
@@ -1194,6 +1224,22 @@ mod tests {
                 "tiny-ava-v2.onnx",
             ),
             (
+                PersianVoice::Parisa,
+                "tiny-ava-v2-parisa",
+                "Tiny Ava v2 (Parisa)",
+                "Parisa",
+                "tiny-ava-v2",
+                "tiny-ava-v2.onnx",
+            ),
+            (
+                PersianVoice::AvaDariush,
+                "tiny-ava-v2-dariush",
+                "Tiny Ava v2 (Dariush · Fast)",
+                "Dariush · Fast",
+                "tiny-ava-v2-dariush",
+                "dariush.ava",
+            ),
+            (
                 PersianVoice::PocketDariush,
                 "pocket-v2-dariush",
                 "Pocket v2 (Dariush)",
@@ -1265,7 +1311,10 @@ mod tests {
             assert_eq!(PersianVoice::parse(id), Some(voice));
             assert_eq!(voice.label(), label);
             assert_eq!(voice.short_label(), short);
-            if matches!(voice, PersianVoice::PocketV2 | PersianVoice::Mana) {
+            if matches!(
+                voice,
+                PersianVoice::PocketV2 | PersianVoice::Mana | PersianVoice::Parisa
+            ) {
                 let spec = voice.download_spec().unwrap();
                 assert!(
                     voice.dir_name() == dir || voice.dir_name() == format!("{dir}-{}", spec.sha256)
@@ -1286,7 +1335,7 @@ mod tests {
                     .expect("tiny-ava and pocket voices have a download spec");
                 assert_eq!(spec.url, voice.url());
                 let (url, size, sha256) = match voice {
-                    PersianVoice::PocketV2 | PersianVoice::Mana => {
+                    PersianVoice::PocketV2 | PersianVoice::Mana | PersianVoice::Parisa => {
                         assert!(spec.url.starts_with("https://huggingface.co/"));
                         assert!(spec.size > 0);
                         assert_eq!(spec.sha256.len(), 64);

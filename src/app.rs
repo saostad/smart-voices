@@ -524,7 +524,10 @@ impl PersianModel {
     fn from_voice(voice: PersianVoice) -> Self {
         match voice {
             PersianVoice::PocketV2 | PersianVoice::PocketDariush => Self::PocketV2,
-            PersianVoice::Mana | PersianVoice::ManaDariush => Self::TinyAvaV2,
+            PersianVoice::Mana
+            | PersianVoice::Parisa
+            | PersianVoice::AvaDariush
+            | PersianVoice::ManaDariush => Self::TinyAvaV2,
             PersianVoice::Pocket => Self::PocketV1,
             PersianVoice::Amir
             | PersianVoice::Gyro
@@ -536,7 +539,7 @@ impl PersianModel {
 
     fn menu_label(self) -> &'static str {
         match self {
-            Self::TinyAvaV2 => "Tiny Ava v2 · Mana (~36 MB)",
+            Self::TinyAvaV2 => "Tiny Ava v2 (~36 MB)",
             Self::PocketV2 => "Pocket v2 (~230 MB)",
             Self::PocketV1 => "Pocket v1 (~230 MB)",
             Self::Piper => "Piper (~67 MB, 5 voices)",
@@ -3467,6 +3470,8 @@ fn english_menu_title(model: ModelVariant, voice_name: &str) -> String {
 fn persian_menu_title(voice: PersianVoice) -> String {
     match voice {
         PersianVoice::Mana => "Persian (Tiny Ava v2 · Mana)".into(),
+        PersianVoice::Parisa => "Persian (Tiny Ava v2 · Parisa)".into(),
+        PersianVoice::AvaDariush => "Persian (Tiny Ava v2 · Dariush · Fast)".into(),
         PersianVoice::ManaDariush => "Persian (Tiny Ava v2 · Dariush)".into(),
         PersianVoice::PocketDariush => "Persian (Pocket v2 · Dariush)".into(),
         PersianVoice::PocketV2 => "Persian (Pocket v2)".to_string(),

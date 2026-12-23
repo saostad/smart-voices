@@ -63,6 +63,8 @@ impl ModelId {
             Self::English(variant) => variant.label(),
             Self::Persian(
                 voice @ (PersianVoice::Mana
+                | PersianVoice::Parisa
+                | PersianVoice::AvaDariush
                 | PersianVoice::PocketDariush
                 | PersianVoice::ManaDariush),
             ) => voice.label(),
@@ -200,6 +202,11 @@ pub fn model_dir(root: &Path, model: ModelId) -> PathBuf {
 
 /// True when every required file is present in the install dir.
 pub fn is_installed(root: &Path, model: ModelId) -> bool {
+    if matches!(model, ModelId::Persian(PersianVoice::AvaDariush))
+        && !is_installed(root, ModelId::Persian(PersianVoice::Mana))
+    {
+        return false;
+    }
     let dir = model_dir(root, model);
     model
         .required_files()
@@ -543,6 +550,10 @@ mod tests {
         for model in all_models() {
             let dir = unique_temp_dir();
             stub_install(&dir, model);
+            if matches!(model, ModelId::Persian(PersianVoice::AvaDariush)) {
+                assert!(!is_installed(&dir, model));
+                stub_install(&dir, ModelId::Persian(PersianVoice::Mana));
+            }
             assert!(is_installed(&dir, model), "model {model:?}");
             // One missing file flips it back.
             let first = model.required_files()[0];

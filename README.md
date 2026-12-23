@@ -104,9 +104,13 @@ The `Settings` submenu holds everything customizable:
     Pocket v2, Pocket v1, or Piper.
   - `Voice` lists speakers for the selected model. Pocket v2 adds Dariush
     when `models/pocket-v2-dariush/dariush.onnx` is installed. Tiny Ava v2
-    offers Mana and, on a Mac with the local converter, Dariush · Dorna.
-    Restart after installing a private pack. Both Dariush options stay local.
-    The API IDs are `tiny-ava-v2`, `pocket-v2-dariush` and `mana-dariush`.
+    shares a single model between Mana (`tiny-ava-v2`), Parisa
+    (`tiny-ava-v2-parisa`) and the private Dariush · Fast
+    (`tiny-ava-v2-dariush`). Fast requires `models/tiny-ava-v2-dariush/dariush.ava`
+    and the matching Mana download. Each AVA1 file contains its base model
+    hash, voice index, log pitch offset and the learned waveform weights.
+    Restart after installing a private pack. All Dariush options stay local.
+    The Pocket and studio API IDs are `pocket-v2-dariush` and `mana-dariush`.
     The last one requires `models/mana-dariush/voice.json` with positive
     `timeout_seconds` and `max_pcm_bytes`, plus a private `voice.sock` in
     that directory. Each connection takes one UTF-8 JSON line with
@@ -265,7 +269,7 @@ stays available offline. `GET /v1/persian/revision` reports `speechVersion` and
 These commands need nothing running (handy for scripts and testing):
 
 - `smart-voices speak "<text>"` — read text aloud (`--voice`, `--speed`,
-  `--model fast|small|phonon|paradee|zonos`, `--persian-voice tiny-ava-v2|pocket-v2-dariush|mana-dariush|pocket-v2|pocket|amir|gyro|reza_ibrahim|ganji|ganji_adabi`, `--verbose`).
+  `--model fast|small|phonon|paradee|zonos`, `--persian-voice tiny-ava-v2|tiny-ava-v2-parisa|tiny-ava-v2-dariush|pocket-v2-dariush|mana-dariush|pocket-v2|pocket|amir|gyro|reza_ibrahim|ganji|ganji_adabi`, `--verbose`).
   With `--model phonon`, `--voice` takes a catalog voice name (e.g. `Zoey`) or `default`;
   with `--model paradee`, it takes one of its four voice names; with
   `--model zonos`, one of its voice names (e.g. `Savannah`).
