@@ -179,6 +179,14 @@ Set a binding to `""` in `settings.toml` to disable it.
 | Pronunciations | same folder, `pronunciations.toml` | same folder | same folder |
 | Voice models | `~/Library/Application Support/smart-voices/models/` | `~/.local/share/smart-voices/models/` | `%APPDATA%\smart-voices\models\` |
 
+Run `smart-voices persian-phones` with UTF-8 text on standard input to inspect
+Persian pronunciations without speaking. Each input line produces one JSON
+record with the engine core ID, dictionary revision and ordered phonemes.
+Use `--radio` to include radio-specific dictionary entries. Shared corrections
+live in `assets/persian/speech.json` for individual words (increase the profile
+version) and `assets/persian/phrases.tsv` for context-specific readings.
+Private dictionary entries stay on this computer.
+
 Override the settings file with the `SMART_VOICES_CONFIG` environment
 variable (full file path) and the models folder with `SMART_VOICES_MODELS`.
 

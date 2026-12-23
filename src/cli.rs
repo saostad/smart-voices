@@ -24,6 +24,7 @@ pub const CONTROL_COMMANDS: &[&str] = &[
 pub const HELP: &str = r#"Usage:
   smart-voices                         Start tray app
   smart-voices --version               Print package version
+  smart-voices persian-phones [--radio]  Inspect one Persian line per stdin line as JSON
   smart-voices synth [TEXT|-] --out PATH|- [--format FORMAT] [--file PATH]
                      [--float] [--sample-rate HZ] [--SETTING VALUE]...
                      [--set dotted.key VALUE]...
@@ -535,6 +536,50 @@ pub fn parse_synth(args: &[String]) -> Result<SynthArgs, String> {
     }
     Ok(parsed)
 }
+/// Inspect the same dictionary and G2P used by local Persian synthesis. This
+/// command never opens an audio device or sends the input over the network.
+fn persian_phones(args: &[String], path: &Path) -> Result<(), String> {
+    use crate::pocket::{g2p::G2p, normalize_fa::marked, text_v2::split_sentences};
+    use std::io::BufRead;
+    let profile = match args {
+        [] => "",
+        [flag] if flag == "--radio" => "radio",
+        _ => return Err("usage: smart-voices persian-phones [--radio]".into()),
+    };
+    let settings = load(path)?;
+    crate::pocket::speech_updates::restore(path, &settings.pocket);
+    let replacements = pronunciations(&pronunciation_path(path)?)?;
+    let dictionary = crate::persian::Dictionary::load(&path.with_file_name(crate::persian::FILE))?;
+    let revision = dictionary.revision(
+        serde_json::json!([replacements.entries(), settings.pocket.ending])
+            .to_string()
+            .as_bytes(),
+    );
+    let mut g = G2p::load().map_err(|_| "Cannot load the Persian pronunciation model.")?;
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line.map_err(|_| "Cannot read UTF-8 text.")?;
+        let text = crate::pipeline::spoken_text(
+            &line,
+            crate::lang::Lang::Persian,
+            &replacements,
+            Default::default(),
+        );
+        let mut phones = Vec::new();
+        for sentence in split_sentences(&marked(&text)) {
+            let (words, _) = crate::persian::with_request(dictionary.clone(), profile, "", || {
+                crate::persian::pronounce(&mut g, &sentence)
+            })
+            .map_err(|_| "Cannot pronounce this Persian line. Check its spelling and spacing.")?;
+            phones.extend(words);
+        }
+        let record =
+            serde_json::json!({"core":crate::persian::CORE,"revision":revision,"phones":phones});
+        writeln!(out, "{record}").map_err(|_| "Cannot write Persian pronunciations.")?;
+    }
+    Ok(())
+}
+
 fn synth(args: &[String], path: &Path) -> Result<(), String> {
     let options = parse_synth(args)?;
     let format = crate::export::Format::resolve(&options.output, options.format.as_deref())?;
@@ -629,6 +674,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let path = crate::settings::settings_path().ok_or("couldn't resolve settings path")?;
     match args.first().map(String::as_str) {
+        Some("persian-phones") => persian_phones(&args[1..], &path),
         Some("serve") => crate::server::run(&args[1..], &path),
         Some("config") => config(&args[1..], &path),
         Some("synth" | "tts") => synth(&args[1..], &path),

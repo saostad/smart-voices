@@ -46,15 +46,16 @@ fn run() -> i32 {
             // Best effort: a missing lock must not stop the app.
             InstanceLock::Unavailable => app::run(),
         },
-        Some("serve" | "synth" | "tts" | "config" | "voices" | "--version" | "--help" | "-h") => {
-            match smart_voices::cli::run(&args) {
-                Ok(()) => 0,
-                Err(error) => {
-                    eprintln!("error: CLI operation failed: {error}");
-                    1
-                }
+        Some(
+            "serve" | "persian-phones" | "synth" | "tts" | "config" | "voices" | "--version"
+            | "--help" | "-h",
+        ) => match smart_voices::cli::run(&args) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("error: CLI operation failed: {error}");
+                1
             }
-        }
+        },
         Some(command) if smart_voices::cli::CONTROL_COMMANDS.contains(&command) => {
             match smart_voices::cli::run(&args) {
                 Ok(()) => 0,

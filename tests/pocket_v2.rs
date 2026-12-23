@@ -47,6 +47,19 @@ fn golden_rows_match_normalizer_cleaner_translator_and_g2p() {
     assert_eq!(rows.len(), 53, "golden row count");
     let mut g2p = G2p::load().unwrap();
     assert_eq!(g2p.phonemise("").unwrap(), "");
+    // The coach, mobile reader and radio share these vowels.
+    for profile in ["", "radio"] {
+        for text in ["بزن بریم!", "بِزن بِریم.", "بزن بریم سراغ حرکت بعدی."]
+        {
+            let (ph, counts) =
+                smart_voices::persian::with_request(Default::default(), profile, "", || {
+                    smart_voices::persian::pronounce(&mut g2p, text)
+                })
+                .unwrap();
+            assert_eq!(&ph[..2], ["bezan", "berim"]);
+            assert_eq!(&counts[..2], [1, 1]);
+        }
+    }
     for (index, row) in rows.iter().enumerate() {
         let text = row["text"].as_str().unwrap();
         let expected_normalized = row["normalized"].as_str().unwrap();
