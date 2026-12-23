@@ -71,6 +71,29 @@ fn golden_rows_match_normalizer_cleaner_translator_and_g2p() {
                 .unwrap();
             assert_eq!(ph.iter().filter(|p| *p == "fArenhAyt").count(), 1, "{ph:?}");
         }
+        for (number, phone) in [
+            ("صد و هفده", "hefdah"),
+            ("نه", "noh"),
+            ("شش", "SeS"),
+            ("هفتاد", "haftAd"),
+        ] {
+            for (prefix, unit) in [
+                ("دمای هوا حدود", "درجهٔ فارنهایت"),
+                ("احتمال بارش هم", "درصد"),
+            ] {
+                let text = format!("{prefix} {number} {unit} است.");
+                let (ph, _) =
+                    smart_voices::persian::with_request(Default::default(), profile, "", || {
+                        smart_voices::persian::pronounce(&mut g2p, &text)
+                    })
+                    .unwrap();
+                assert_eq!(
+                    ph[2 + number.split_whitespace().count()],
+                    phone,
+                    "{text}: {ph:?}"
+                );
+            }
+        }
         let (ph, _) = smart_voices::persian::with_request(Default::default(), profile, "", || {
             smart_voices::persian::pronounce(
                 &mut g2p,
