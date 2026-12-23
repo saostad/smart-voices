@@ -2,7 +2,7 @@
 //! its vowel hints separate from the plain input expected by GE2PE.
 use crate::engine::EngineError;
 use crate::pocket::g2p::G2p;
-use crate::pocket::normalize_fa::{is_persian_letter, normalize};
+use crate::pocket::normalize_fa::{is_persian_letter, normalize, title_head};
 use crate::pocket::text_v2::{
     align_words, apply_overrides, clean_sentence_for_g2p, dedupe_repeats, fa_words,
     translate_phonemes,
@@ -325,8 +325,77 @@ fn bind(mut p: String) -> String {
     }
     p
 }
-fn vowel_hint(word: &str, base: &str) -> String {
-    let ezafe = word.ends_with('ِ') || base.ends_with('1');
+
+// GE2PE can supply the linking vowel without its trailing '1'. In that
+// case only restore the stress marker. A silent final ه already supplies
+// a stem vowel (خانه, سایه), so it still needs a glide and a second vowel.
+fn bind_written(word: &str, mut p: String) -> String {
+    if p.ends_with('e') && (!word.ends_with('ه') || p.ends_with("eye") || p.ends_with("he")) {
+        p.push('1');
+        p
+    } else {
+        bind(p)
+    }
+}
+
+// Only infer unwritten links in a single clause with a clear syntactic
+// cue. In particular, "هر شب شما را ..." does not introduce a greeting.
+fn implicit_ezafe(tail: &[&str]) -> bool {
+    let [head, next, rest @ ..] = tail else {
+        return false;
+    };
+    if matches!(
+        *head,
+        "شب" | "صبح" | "ظهر" | "عصر" | "روز" | "وقت" | "بعدازظهر" | "شامگاه" | "لحظه‌های"
+    ) {
+        return matches!(*next, "شما" | "همگی" | "همه")
+            && matches!(
+                rest,
+                ["به", "خیر", ..] | ["بخیر" | "به‌خیر" | "خوش" | "خوشی", ..]
+            );
+    }
+    if !title_head(head) {
+        return false;
+    }
+    if matches!(
+        *next,
+        "بعدی"
+            | "قبلی"
+            | "جدید"
+            | "امشب"
+            | "امروز"
+            | "فردا"
+            | "من"
+            | "تو"
+            | "ما"
+            | "شما"
+    ) {
+        return true;
+    }
+    // An unquoted song title followed by an attribution or an introduction.
+    // Stop at a grammatical boundary rather than searching the entire sentence.
+    if !matches!(*head, "ترانه" | "آهنگ" | "قطعه" | "آلبوم") {
+        return false;
+    }
+    for (i, &word) in tail.iter().enumerate().skip(1) {
+        let after = &tail[i + 1..];
+        match word {
+            "از" => return i > 1 && !after.is_empty(),
+            "با" => return i > 1 && after.starts_with(&["صدای"]),
+            "را" | "رو" => {
+                return i > 1
+                    && matches!(after, ["می‌شنویم" | "می‌شنوید" | "بشنوید" | "برایتان", ..]);
+            }
+            "و" | "هم" | "در" | "که" | "به" | "برای" | "است" | "بود" | "شد" | "آمد" | "خواند"
+            | "نیست" => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn vowel_hint(word: &str, base: &str, inferred: bool) -> String {
+    let ezafe = inferred || word.ends_with('ِ') || base.ends_with('1');
     let raw = word.strip_suffix('ِ').unwrap_or(word);
     let result = if let Some((_, p)) = MARKED.iter().find(|(w, _)| *w == raw) {
         p.to_string()
@@ -401,7 +470,11 @@ fn vowel_hint(word: &str, base: &str) -> String {
         }
         chars.into_iter().collect()
     };
-    if ezafe { bind(result) } else { result }
+    if ezafe {
+        bind_written(raw, result)
+    } else {
+        result
+    }
 }
 
 // GE2PE sometimes returns "bisto" for two written words. Recover the
@@ -501,7 +574,16 @@ pub(crate) fn pronounce_windows(
         let mut result = Vec::new();
         for (i, word) in parts.iter().flatten().enumerate() {
             if word.ends_with(['،', '؛', ':', ',', '.', '!', '؟', '?']) || i + 1 == words.len() {
-                result.extend(hints(request, &words[result.len()..=i]));
+                let clause = &words[result.len()..=i];
+                result.extend(
+                    hints(request, clause)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(j, ph)| {
+                            let link = ph.is_none() && implicit_ezafe(&clause[j..]);
+                            (ph, link)
+                        }),
+                );
             }
         }
         result
@@ -543,7 +625,8 @@ pub(crate) fn pronounce_windows(
             let i = offset + local;
             let group = &ph[at..at + n];
             at += n;
-            let prediction = fixed[i].clone().or_else(|| {
+            let (reading, inferred) = &fixed[i];
+            let prediction = reading.clone().or_else(|| {
                 speech
                     .reading(words[i])
                     .or_else(|| predict(&words, i))
@@ -555,10 +638,11 @@ pub(crate) fn pronounce_windows(
                         }
                     })
             });
-            if marked[i].chars().any(diacritic) {
+            if *inferred || marked[i].chars().any(diacritic) {
                 out.push(vowel_hint(
                     marked[i],
                     &prediction.unwrap_or_else(|| group.join("")),
+                    *inferred,
                 ));
             } else if let Some(p) = prediction {
                 out.push(p)
@@ -581,18 +665,82 @@ mod tests {
     use crate::pocket::normalize_fa::marked;
 
     #[test]
+    fn ezafe_follows_context_without_linking_unrelated_words() {
+        for (sentence, raw, expected) in [
+            ("شب شما بخیر", "Sab", "Sabe1"),
+            ("شب شما به خیر", "Sab", "Sabe1"),
+            ("صبح شما به‌خیر", "sobh", "sobhe1"),
+            ("عصر شما بخیر", "?asre", "?asre1"),
+            ("ترانه پنجره از ابی", "tarAne", "tarAneye1"),
+            ("ترانه نگران منی را می‌شنویم", "tarAne", "tarAneye1"),
+            ("ترانه بعدی", "tarAne", "tarAneye1"),
+            ("ترانه روزهای سخت با صدای مرتضی", "tarAne", "tarAneye1"),
+            ("ترانه را از رادیو شنیدم", "tarAne", "tarAne"),
+            ("ترانه برای شما", "tarAne", "tarAne"),
+            ("ترانه خواند", "tarAne", "tarAne"),
+            ("شب شما را دیدم", "Sab", "Sab"),
+            ("شب بخیر", "Sab", "Sab"),
+        ] {
+            let words = fa_words(sentence);
+            assert_eq!(
+                vowel_hint(words[0], raw, implicit_ezafe(&words)),
+                expected,
+                "{sentence}"
+            );
+        }
+    }
+
+    #[test]
+    fn ezafe_spelling_survives_before_names_and_titles() {
+        for word in ["ترانهٔ", "ترانۀ", "ترانه‌ی", "ترانه‌یِ", "ترانه"]
+        {
+            let s = marked(&format!("{word} «پنجره» از ابی."));
+            assert_eq!(s, "ترانهِ پنجره از ابی.");
+            assert_eq!(vowel_hint(fa_words(&s)[0], "tarAne", false), "tarAneye1");
+        }
+        assert_eq!(
+            marked("خانهٔ من، نامۀ تو و حرف‌های او."),
+            "خانهِ من، نامهِ تو و حرف‌های او."
+        );
+        assert_eq!(
+            marked("ترانه‌ای از ابی. ترانه‌سرا، پایه‌یادگیری."),
+            "ترانه‌ای از ابی. ترانه‌سرا، پایه‌یادگیری."
+        );
+        assert_eq!(marked("ترانه، «پنجره»"), "ترانه، پنجره");
+        assert_eq!(normalize("خانهٔ من"), "خانه من");
+    }
+
+    #[test]
+    fn ezafe_is_realized_once_even_when_the_model_omits_its_marker() {
+        for (word, raw, expected) in [
+            ("شبِ", "Sab", "Sabe1"),
+            ("عصرِ", "?asre", "?asre1"),
+            ("ساعتِ", "sA?ate", "sA?ate1"),
+            ("خانهِ", "xAneye1", "xAneye1"),
+            ("ترانهِ", "tarAneye", "tarAneye1"),
+            ("سایهِ", "sAye", "sAyeye1"),
+            ("قصه‌هایِ", "qessehAye", "qessehAye1"),
+            ("موسیقیِ", "musiqi", "musiqiye1"),
+            ("خانهِ", "xAne", "xAneye1"),
+            ("ماهِ", "mAh", "mAhe1"),
+        ] {
+            assert_eq!(vowel_hint(word, raw, false), expected, "{word}");
+        }
+    }
+
+    #[test]
     fn explicit_vowels_win_and_preserve_boundaries() {
         assert_eq!(
             marked("گُل،گِل مَرد مُرد کَرَم کِرِم مُعین مُعَیَّن"),
             "گُل، گِل مَرد مُرد کَرَم کِرِم مُعین مُعَیَّن"
         );
         for (word, reading) in MARKED.iter() {
-            assert_eq!(vowel_hint(&marked(word), "xxx"), *reading);
+            assert_eq!(vowel_hint(&marked(word), "xxx", false), *reading);
         }
-        assert_eq!(vowel_hint("گُلِ", "gel"), "gole1");
-        assert_eq!(vowel_hint("دِل", "dal"), "del");
-        assert_eq!(vowel_hint("سَدّ", "sod"), "sadd");
-        assert_eq!(vowel_hint("دَرْس", "doros"), "dars");
+        assert_eq!(vowel_hint("گُلِ", "gel", false), "gole1");
+        assert_eq!(vowel_hint("دِل", "dal", false), "del");
+        assert_eq!(vowel_hint("سَدّ", "sod", false), "sadd");
+        assert_eq!(vowel_hint("دَرْس", "doros", false), "dars");
     }
 
     #[test]

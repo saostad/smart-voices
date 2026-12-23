@@ -280,9 +280,45 @@ pub fn normalize(text: &str) -> String {
     fold(text, false)
 }
 
+pub(crate) fn title_head(word: &str) -> bool {
+    matches!(
+        word,
+        "ترانه"
+            | "آهنگ"
+            | "قطعه"
+            | "آلبوم"
+            | "برنامه"
+            | "فیلم"
+            | "سریال"
+            | "کتاب"
+            | "داستان"
+            | "نمایش"
+            | "مجموعه"
+    )
+}
+
 /// Normalise spoken text, retaining user-specified Persian short vowels.
 pub fn marked(text: &str) -> String {
-    fold(text, true)
+    // Use the same internal hint as a written kasra. The G2P input stays
+    // unmarked and the phoneme layer chooses -e or -ye from the spoken stem.
+    let mut spelling = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            'ۀ' | 'ۂ' => spelling.push_str("هِ"),
+            'ٔ' if spelling.ends_with('ه') => spelling.push('ِ'),
+            '«' | '“'
+                if spelling
+                    .split_whitespace()
+                    .next_back()
+                    .is_some_and(title_head) =>
+            {
+                spelling.truncate(spelling.trim_end().len());
+                spelling.push_str("ِ ");
+            }
+            _ => spelling.push(c),
+        }
+    }
+    fold(&spelling, true)
 }
 
 fn fold(text: &str, keep_marks: bool) -> String {
@@ -367,7 +403,15 @@ fn fold(text: &str, keep_marks: bool) -> String {
     // No space before punctuation, no doubled punctuation, single spaces.
     let mut result = String::with_capacity(dezwnj.len());
     let mut last_punct: Option<char> = None;
-    for c in dezwnj.chars() {
+    for c in dezwnj.chars().chain(std::iter::once(' ')) {
+        // Only a word-final ه‌ی is ezafe. Leave ه‌ای and compounds intact.
+        if keep_marks && (c == ' ' || KEPT_PUNCT.contains(c)) {
+            let stem = result.strip_suffix('ِ').unwrap_or(&result);
+            if let Some(head) = stem.strip_suffix("ه‌ی") {
+                result.truncate(head.len());
+                result.push_str("هِ");
+            }
+        }
         if KEPT_PUNCT.contains(c) {
             while result.ends_with(' ') {
                 result.pop();
