@@ -59,6 +59,26 @@ fn golden_rows_match_normalizer_cleaner_translator_and_g2p() {
             assert_eq!(&ph[..2], ["bezan", "berim"]);
             assert_eq!(&counts[..2], [1, 1]);
         }
+        for text in [
+            "طبق پیش‌بینی هواشناسی آمریکا، کمینهٔ دمای امشب در آتلانتا حدود چهل و یک درجهٔ فارنهایت است.",
+            "دما حدود منفی سه درجهٔ فارنهایت است.",
+            "واحد دما فارنهایت.",
+        ] {
+            let (ph, _) =
+                smart_voices::persian::with_request(Default::default(), profile, "", || {
+                    smart_voices::persian::pronounce(&mut g2p, text)
+                })
+                .unwrap();
+            assert_eq!(ph.iter().filter(|p| *p == "fArenhAyt").count(), 1, "{ph:?}");
+        }
+        let (ph, _) = smart_voices::persian::with_request(Default::default(), profile, "", || {
+            smart_voices::persian::pronounce(
+                &mut g2p,
+                "برای کودکان و بزرگسالان کلاس زبان فارسی دارد.",
+            )
+        })
+        .unwrap();
+        assert_eq!(&ph[3..6], ["bozorgsAlAn", "kelAse1", "zabAne1"]);
     }
     for (index, row) in rows.iter().enumerate() {
         let text = row["text"].as_str().unwrap();
