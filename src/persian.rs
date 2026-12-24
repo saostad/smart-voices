@@ -2,7 +2,7 @@
 //! its vowel hints separate from the plain input expected by GE2PE.
 use crate::engine::EngineError;
 use crate::pocket::g2p::G2p;
-use crate::pocket::normalize_fa::{is_persian_letter, normalize, title_head};
+use crate::pocket::normalize_fa::{clock_hour, is_persian_letter, normalize, title_head};
 use crate::pocket::text_v2::{
     align_words, apply_overrides, clean_sentence_for_g2p, dedupe_repeats, fa_words,
     translate_phonemes,
@@ -412,6 +412,54 @@ fn bind_written(word: &str, mut p: String) -> String {
     }
 }
 
+// "از ساعتِ هشت گذشته" is an elapsed time. In "هشتِ شب"
+// or "در هشت ساعتِ گذشته" the link really does belong there.
+fn elapsed_time(clause: &[&str], i: usize) -> bool {
+    if clause.get(i + 1) != Some(&"گذشته") {
+        return false;
+    }
+    let time = match &clause[..=i] {
+        [time @ .., "و", "نیم" | "ربع"] => time,
+        time => time,
+    };
+    matches!(time, [.., "از", "ساعت", hour] | [.., "از", hour] if clock_hour(hour))
+}
+
+fn clock_link(clause: &[&str], i: usize) -> bool {
+    match &clause[i..] {
+        ["ساعت", hour, rest @ ..] if clock_hour(hour) => {
+            matches!(&clause[..i], [] | [.., "از" | "به"])
+                && matches!(
+                    rest,
+                    [] | ["گذشته" | "است" | "صبح" | "عصر" | "شب" | "بعدازظهر", ..]
+                        | ["و", "نیم" | "ربع", ..]
+                )
+        }
+        ["ربع" | "نیم", "صبح" | "عصر" | "شب" | "بعدازظهر", ..] => {
+            matches!(&clause[..i], [.., hour, "و"] if clock_hour(hour))
+        }
+        _ => false,
+    }
+}
+
+// GE2PE sometimes emits an entire extra -ye after a consonant plus
+// ezafe (kenAreye1). Only repair model output, never a dictionary entry.
+// Keep the stem vowel in خانه‌ی, سایه‌ی and vowel-final names.
+fn repair_link(word: &str, phones: &str, elapsed: bool) -> Option<String> {
+    if elapsed {
+        return phones
+            .strip_suffix("ye1")
+            .or_else(|| phones.strip_suffix("e1"))
+            .map(str::to_owned);
+    }
+    if !word.ends_with(['ه', 'ا', 'آ', 'و', 'ی'])
+        && let Some(stem) = phones.strip_suffix("eye1")
+    {
+        return Some(format!("{stem}e1"));
+    }
+    None
+}
+
 // Only infer unwritten links in a single clause with a clear syntactic
 // cue. In particular, "هر شب شما را ..." does not introduce a greeting.
 fn implicit_ezafe(tail: &[&str]) -> bool {
@@ -654,8 +702,9 @@ pub(crate) fn pronounce_windows(
                         .into_iter()
                         .enumerate()
                         .map(|(j, ph)| {
-                            let link = ph.is_none() && implicit_ezafe(&clause[j..]);
-                            (ph, link)
+                            let link = ph.is_none()
+                                && (implicit_ezafe(&clause[j..]) || clock_link(clause, j));
+                            (ph, link, elapsed_time(clause, j))
                         }),
                 );
             }
@@ -680,19 +729,26 @@ pub(crate) fn pronounce_windows(
             let i = offset + local;
             let group = &ph[at..at + n];
             at += n;
-            let (reading, inferred) = &fixed[i];
-            let prediction = reading.clone().or_else(|| {
-                speech
-                    .reading(words[i])
-                    .or_else(|| predict(&words, i))
-                    .map(|p| {
-                        if group.last().is_some_and(|q| q.ends_with('1')) {
-                            bind(p)
-                        } else {
-                            p
-                        }
-                    })
-            });
+            let (reading, inferred, elapsed) = &fixed[i];
+            let elapsed = *elapsed && !marked[i].ends_with('ِ');
+            let prediction = reading
+                .clone()
+                .or_else(|| {
+                    speech
+                        .reading(words[i])
+                        .or_else(|| predict(&words, i))
+                        .map(|p| {
+                            if !elapsed && group.last().is_some_and(|q| q.ends_with('1')) {
+                                bind_written(words[i], p)
+                            } else {
+                                p
+                            }
+                        })
+                })
+                .or_else(|| match group {
+                    [p] => repair_link(words[i], p, elapsed),
+                    _ => None,
+                });
             if *inferred || marked[i].chars().any(diacritic) {
                 out.push(vowel_hint(
                     marked[i],
@@ -718,6 +774,27 @@ pub(crate) fn pronounce_windows(
 mod tests {
     use super::*;
     use crate::pocket::normalize_fa::marked;
+
+    #[test]
+    fn model_links_respect_the_written_stem_and_clock_context() {
+        assert_eq!(bind_written("مثل", "mesle".into()), "mesle1");
+        assert_eq!(bind_written("روی", "ruye".into()), "ruye1");
+        assert_eq!(
+            repair_link("کنار", "kenAreye1", false).as_deref(),
+            Some("kenAre1")
+        );
+        for (word, phones) in [
+            ("سایه", "sAyeye1"),
+            ("ترانه", "tarAneye1"),
+            ("کنار", "kenAre1"),
+        ] {
+            assert_eq!(repair_link(word, phones, false), None);
+        }
+        assert!(!elapsed_time(&["در", "هشت", "ساعت", "گذشته"], 2));
+        assert!(!elapsed_time(&["از", "ماه", "گذشته"], 1));
+        assert!(!clock_link(&["نیم", "شب"], 0));
+        assert!(!clock_link(&["ساعت", "یک", "وسیله", "است"], 0));
+    }
 
     #[test]
     fn ezafe_follows_context_without_linking_unrelated_words() {

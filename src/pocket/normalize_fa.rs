@@ -123,6 +123,10 @@ const JOIN: &str = " و ";
 /// Above this many digits a run is read one digit at a time.
 const MAX_NUMBER_DIGITS: usize = 12;
 
+pub(crate) fn clock_hour(word: &str) -> bool {
+    ONES[1..].contains(&word) || TEENS[..=2].contains(&word)
+}
+
 pub(crate) fn number_prefix(word: &str) -> bool {
     !word.is_empty()
         && (TENS.contains(&word)

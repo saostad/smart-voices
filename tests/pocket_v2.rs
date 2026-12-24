@@ -49,6 +49,36 @@ fn golden_rows_match_normalizer_cleaner_translator_and_g2p() {
     assert_eq!(g2p.phonemise("").unwrap(), "");
     // The coach, mobile reader and radio share these vowels.
     for profile in ["", "radio"] {
+        for (text, expected) in [
+            ("کنار تو را شنیدید، از معین.", "kenAre1 to"),
+            (
+                "از گوگوش، ترانهٔ مثل تو را برایتان انتخاب کردیم.",
+                "tarAneye1 mesle1 to",
+            ),
+            ("چند دقیقه از ساعت هشت گذشته.", "sA?ate1 haSt gozaSte"),
+            ("ساعت ده است.", "sA?ate1 dah ?ast"),
+            ("ساعت پنج و ربع است.", "rob? ?ast"),
+            ("ساعت پنج و ربع بعدازظهر.", "rob?e1 ba?dazzohr"),
+            ("بیست دقیقه‌ای از ساعت ده گذشته.", "dah gozaSte"),
+            ("چند دقیقه از یک و نیم گذشته.", "nim gozaSte"),
+            ("چند دقیقه از ساعت هشتِ گذشته.", "haSte1 gozaSte"),
+            ("ساعت هشت شب است.", "haSte1 Sab"),
+            ("نازی ناز کن، که دلم پر از نیازه.", "nAzi nAz kon"),
+            ("شب شما بخیر.", "Sabe1 SomA"),
+            ("امیدوارم روزِ خوبی داشته باشید.", "ruze1 xubi"),
+        ] {
+            let normalized = smart_voices::pocket::normalize_fa::marked(text);
+            let (ph, _) =
+                smart_voices::persian::with_request(Default::default(), profile, "", || {
+                    smart_voices::persian::pronounce(&mut g2p, &normalized)
+                })
+                .unwrap();
+            let words: Vec<_> = expected.split_whitespace().collect();
+            assert!(
+                ph.windows(words.len()).any(|w| w == words),
+                "{text}: {ph:?}"
+            );
+        }
         for text in ["بزن بریم!", "بِزن بِریم.", "بزن بریم سراغ حرکت بعدی."]
         {
             let (ph, counts) =
