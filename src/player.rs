@@ -104,6 +104,7 @@ impl Synth for crate::pokka::Pokka {
             text,
             speed,
             &crate::pocket::speech_updates::current(),
+            &crate::pocket::settings::current_settings(),
             &|| false,
             &mut |chunk| samples.extend_from_slice(chunk),
         )?;

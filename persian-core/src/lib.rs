@@ -191,11 +191,13 @@ pub unsafe extern "C" fn dorna_speak(
         };
         let result = match &mut *voice.model.lock().map_err(|_| -9)? {
             Model::Pokka(m) => {
-                let result = m.speak(text, speed, &profile, &stopped, &mut emit);
+                let result = m.speak(text, speed, &profile, &voice.tuning, &stopped, &mut emit);
                 if cancelled.get() {
                     return Ok(1);
                 }
-                return result.map(|_| 0).map_err(|_| -7);
+                return result
+                    .map(|_| 0)
+                    .map_err(|e| if e == pokka::RAVI_REJECTED { -10 } else { -7 });
             }
             Model::Pocket(m) => m.synthesize_stream(
                 text,

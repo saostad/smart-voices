@@ -50,7 +50,7 @@ fn fold_char(c: char) -> Option<char> {
     })
 }
 
-fn fold_digit(c: char) -> char {
+pub(crate) fn fold_digit(c: char) -> char {
     match c {
         '\u{06f0}'..='\u{06f9}' => char::from_digit(c as u32 - 0x06f0, 10).unwrap_or(c),
         '\u{0660}'..='\u{0669}' => char::from_digit(c as u32 - 0x0660, 10).unwrap_or(c),
@@ -228,7 +228,7 @@ fn number_token_to_words(whole: &str, frac: Option<&str>) -> String {
     format!(" {words} ")
 }
 
-fn numbers_to_words(text: &str) -> String {
+pub(crate) fn numbers_to_words(text: &str) -> String {
     // Thousands separators go first: "1,234,567" -> "1234567". A comma is a
     // separator only between digits with exactly three digits after it.
     let chars: Vec<char> = text.chars().collect();

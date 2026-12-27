@@ -31,6 +31,14 @@ pub struct PocketSettings {
     pub noise_db: f64,
     pub noise_floor_db: f64,
     pub presence_db: f64,
+    // Pokka Ravi reader. The radio has its own independent review and mix.
+    pub ravi_advice_pause_ms: usize,
+    pub ravi_pitch_hz: usize,
+    pub ravi_pitch_ms: usize,
+    pub ravi_periodicity: usize,
+    pub ravi_voiced: usize,
+    pub ravi_attempts: usize,
+    pub ravi_ms_per_char: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,6 +80,13 @@ impl Default for PocketSettings {
             noise_db: 8.0,
             noise_floor_db: -34.0,
             presence_db: 2.5,
+            ravi_advice_pause_ms: 360,
+            ravi_pitch_hz: 180,
+            ravi_pitch_ms: 800,
+            ravi_periodicity: 55,
+            ravi_voiced: 32,
+            ravi_attempts: 3,
+            ravi_ms_per_char: 215,
         }
     }
 }
@@ -115,6 +130,19 @@ impl PocketSettings {
         ] {
             if !(min..=max).contains(&value) {
                 return Err(format!("pocket.{name} must be between {min} and {max}"));
+            }
+        }
+        for (key, value, low, high) in [
+            ("ravi_advice_pause_ms", self.ravi_advice_pause_ms, 100, 700),
+            ("ravi_pitch_hz", self.ravi_pitch_hz, 110, 320),
+            ("ravi_pitch_ms", self.ravi_pitch_ms, 300, 3000),
+            ("ravi_periodicity", self.ravi_periodicity, 20, 85),
+            ("ravi_voiced", self.ravi_voiced, 10, 90),
+            ("ravi_attempts", self.ravi_attempts, 1, 3),
+            ("ravi_ms_per_char", self.ravi_ms_per_char, 100, 600),
+        ] {
+            if !(low..=high).contains(&value) {
+                return Err(format!("pocket.{key} must be between {low} and {high}"));
             }
         }
         let ending = &self.ending;

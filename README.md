@@ -368,7 +368,19 @@ rate makes it drop words.
 | `noise_floor_db` | -34 | Noise ceiling in dBFS at the radio reference level (-65 to -30). |
 | `presence_db` | 2.5 | Speech clarity in dB (0–5). |
 
-Tiny Ava, Pocket and Pocket v2 apply the same speech cleanup as Readly. Set both noise reduction
+The private Pokka Ravi reader uses these additional `[pocket]` settings in Smart Voices and Readly. It checks each bounded sentence before playing it. Isolated advice keeps a full stop after a weather warning. Dorna Radio already checks its own takes and receives dry audio.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ravi_advice_pause_ms` | 360 | Gap after a warning, in milliseconds (100–700) |
+| `ravi_pitch_hz` | 180 | Maximum sustained median pitch (110–320 Hz) |
+| `ravi_pitch_ms` | 800 | Pitch analysis window (300–3000 ms) |
+| `ravi_periodicity` | 55 | Minimum periodicity for a voiced frame (20–85%) |
+| `ravi_voiced` | 32 | Minimum voiced share of the window (10–90%) |
+| `ravi_attempts` | 3 | Maximum performances per sentence (1–3). A rejected take stays out of the audio. If all fail, the reader reports the error. |
+| `ravi_ms_per_char` | 215 | Length budget per character (100–600 ms), plus the voice profile’s buffer allowance |
+
+Pokka Ravi, Tiny Ava, Pocket and Pocket v2 apply the same speech cleanup as Readly. Set both noise reduction
 and clarity to zero to bypass it. Requests with `persianProfile: "radio"` supply the
 original take to Dorna, which applies the mix once before adding music.
 

@@ -226,7 +226,6 @@ struct Request {
 thread_local! {
     static REQUEST:RefCell<Option<Request>>=const {RefCell::new(None)};
 }
-#[cfg(all(unix, not(dorna_mobile)))]
 pub(crate) fn radio_request() -> bool {
     REQUEST.with(|req| req.borrow().as_ref().is_some_and(|r| r.profile == "radio"))
 }

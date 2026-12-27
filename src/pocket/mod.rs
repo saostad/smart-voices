@@ -31,7 +31,7 @@ pub mod settings;
 pub(crate) mod speech;
 #[cfg(not(dorna_mobile))]
 pub(crate) mod speech_updates;
-mod studio;
+pub(crate) mod studio;
 pub(crate) mod text;
 pub mod text_v2;
 

@@ -1,8 +1,11 @@
 //! Native CPU inference shared by the desktop and arm64 Readly.
 //! Both speakers share the Q8 download. Mana is built in and Ravi is read
 //! from an optional local file. Neither application distributes that preset.
+#[path = "pocket/ravi_reading.rs"]
+mod ravi_reading;
 use crate::persian::ravi::Reader;
 use crate::pocket::{audio::apply_speed, speech::Profile};
+use crate::pocket::{settings::PocketSettings, studio};
 use pokka_core::{GenParams, PokkaFrontend, PokkaModel, StreamSilenceTrimmer};
 use std::{collections::HashMap, path::Path};
 
@@ -16,6 +19,8 @@ pub(crate) struct Reading {
     spellings: HashMap<String, String>,
 }
 
+pub(crate) const RAVI_REJECTED: &str =
+    "Ravi could not find a stable reading. Check Ravi settings or shorten the sentence.";
 pub const RAVI_FILE: &str = "ravi.pokka";
 pub const RAVI_BYTES: u64 = 127_630_230;
 
@@ -120,17 +125,48 @@ impl Pokka {
         text: &str,
         speed: f32,
         profile: &Profile,
+        settings: &PocketSettings,
         stopped: &dyn Fn() -> bool,
         emit: &mut dyn FnMut(&[f32]),
     ) -> Result<(), String> {
         if !speed.is_finite() || speed <= 0.0 {
             return Err("Choose a positive speech speed.".into());
         }
+        // Dorna requests dry performances and already handles its own
+        // sentence boundaries, cleanup and independent acoustic review.
+        let reviewed = self.ravi.is_some() && !crate::persian::radio_request();
+        let written;
+        let text = if reviewed {
+            written = ravi_reading::prepare(text);
+            written.as_str()
+        } else {
+            text
+        };
         let text =
             crate::persian::pokka_text(text, profile, &self.spec.spellings, self.ravi.as_ref())?;
-        let pieces = self
-            .frontend
-            .split_text_for_tts(&text, "fa", None, self.spec.max_tokens);
+        let split = |line: &str| {
+            self.frontend
+                .split_text_for_tts(line, "fa", None, self.spec.max_tokens)
+        };
+        let pieces = if reviewed {
+            // Pokka normally merges short follow-up phrases. Start a separate
+            // take at full stops even when both sentences arrive in one call.
+            let mut pieces = Vec::new();
+            for line in text.split_inclusive(['.', '!', '؟', '?', '\n']) {
+                if !line.chars().any(char::is_alphanumeric) {
+                    continue;
+                }
+                pieces.extend(split(line.trim()));
+                if line.ends_with('\n')
+                    && let Some(last) = pieces.last_mut()
+                {
+                    last.1 = true;
+                }
+            }
+            pieces
+        } else {
+            split(&text)
+        };
         let (frames, voice) = self
             .model
             .resolve_voice("fa", None)
@@ -144,63 +180,108 @@ impl Pokka {
             if stopped() {
                 return Ok(());
             }
-            let ids = self.frontend.encode("fa", piece, None);
-            if ids.is_empty() {
-                return Err("Pokka could not encode the Persian text.".into());
-            }
-            // Hold a little audio in reserve on slower phones. Keep one trimmer
-            // across all decoder frames so words are not faded at frame edges.
-            let mut trimmer = StreamSilenceTrimmer::new(samples(self.spec.fade_ms));
-            let mut wave = Vec::new();
-            let mut started = false;
-            let mut invalid = false;
-            let stats = self
-                .model
-                .stream_until(&ids, voice, frames, &params, None, |chunk| {
-                    if stopped() {
-                        return false;
+            let budget =
+                samples(self.spec.buffer_ms + piece.chars().count() * settings.ravi_ms_per_char);
+            // Keep the original streaming path for Mana and radio. In reader
+            // mode, no part of a rejected take can escape via the callback.
+            let mut accepted = None;
+            let count = if reviewed { settings.ravi_attempts } else { 1 };
+            for attempt in 0..count {
+                let candidate = ravi_reading::candidate(piece, attempt);
+                if reviewed {
+                    params.seed = GenParams::default().seed;
+                    if attempt != 0 && candidate == *piece {
+                        params.seed = params.seed.wrapping_add(attempt as u64);
                     }
-                    if !chunk.iter().all(|x| x.is_finite()) {
-                        invalid = true;
-                        return false;
-                    }
-                    if let Some(audio) = trimmer.push(chunk) {
-                        wave.extend_from_slice(&audio);
-                        if started || wave.len() >= samples(self.spec.buffer_ms) {
-                            emit(&apply_speed(&wave, speed));
-                            wave.clear();
-                            started = true;
+                }
+                let ids = self.frontend.encode("fa", &candidate, None);
+                if ids.is_empty() {
+                    return Err("Pokka could not encode the Persian text.".into());
+                }
+                let mut trimmer = StreamSilenceTrimmer::new(samples(self.spec.fade_ms));
+                let mut wave = Vec::new();
+                let mut started = false;
+                let mut invalid = false;
+                let stats = self
+                    .model
+                    .stream_until(&ids, voice, frames, &params, None, |chunk| {
+                        if stopped() {
+                            return false;
                         }
+                        if !chunk.iter().all(|x| x.is_finite()) {
+                            invalid = true;
+                            return false;
+                        }
+                        if let Some(audio) = trimmer.push(chunk) {
+                            wave.extend_from_slice(&audio);
+                            if reviewed && wave.len() > budget {
+                                return false;
+                            }
+                            if !reviewed && (started || wave.len() >= samples(self.spec.buffer_ms))
+                            {
+                                emit(&apply_speed(&wave, speed));
+                                wave.clear();
+                                started = true;
+                            }
+                        }
+                        !stopped()
+                    });
+                if stopped() {
+                    return Ok(());
+                }
+                if let Some(tail) = trimmer.finish() {
+                    wave.extend_from_slice(&tail);
+                }
+                if invalid || (!started && !wave.iter().any(|x| *x != 0.0)) {
+                    return Err("Pokka returned no usable speech. Check the Persian text.".into());
+                }
+                if stats.steps >= params.max_steps || (reviewed && wave.len() > budget) {
+                    if !reviewed {
+                        return Err(
+                            "Pokka reached the sentence limit. Split this sentence and retry."
+                                .into(),
+                        );
                     }
-                    !stopped()
-                });
+                    eprintln!("warn: Ravi discarded an overlong candidate before playback");
+                    continue;
+                }
+                if reviewed {
+                    wave = studio::process(wave, self.rate(), settings);
+                    if ravi_reading::pitch_outlier(&wave, self.rate() as usize, settings) {
+                        eprintln!("warn: Ravi rejected a sustained pitch change before playback");
+                        continue;
+                    }
+                }
+                accepted = Some(wave);
+                break;
+            }
+            let mut wave = accepted.ok_or(RAVI_REJECTED)?;
             if stopped() {
                 return Ok(());
             }
-            if stats.steps >= params.max_steps {
-                return Err(
-                    "Pokka reached the sentence limit. Split this sentence and retry.".into(),
-                );
-            }
-            if let Some(tail) = trimmer.finish() {
-                wave.extend_from_slice(&tail);
-            }
-            if invalid || (!started && !wave.iter().any(|x| *x != 0.0)) {
-                return Err("Pokka returned no usable speech. Check the Persian text.".into());
-            }
-            if index + 1 < pieces.len() {
-                wave.resize(
-                    wave.len()
-                        + samples(if *paragraph {
-                            self.spec.paragraph_ms
-                        } else {
-                            self.spec.sentence_ms
-                        }),
-                    0.,
-                );
-            }
-            if !wave.is_empty() {
-                emit(&apply_speed(&wave, speed));
+            let pause = if reviewed && ravi_reading::before_advice(piece) {
+                settings.ravi_advice_pause_ms
+            } else if index + 1 == pieces.len() {
+                0
+            } else if *paragraph {
+                self.spec.paragraph_ms
+            } else {
+                self.spec.sentence_ms
+            };
+            if !reviewed {
+                wave.resize(wave.len() + samples(pause), 0.);
+                if !wave.is_empty() {
+                    emit(&apply_speed(&wave, speed));
+                }
+            } else {
+                let mut audio = apply_speed(&wave, speed);
+                audio.resize(audio.len() + samples(pause), 0.);
+                for chunk in audio.chunks(samples(self.spec.buffer_ms).max(1)) {
+                    if stopped() {
+                        return Ok(());
+                    }
+                    emit(chunk);
+                }
             }
             params.seed = params.seed.wrapping_add(1);
         }

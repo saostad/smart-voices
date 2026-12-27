@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 // Dorna's calibrated RMS before the broadcast gain, in dBFS.
 const REFERENCE_DB: f64 = -17.;
 
-pub(super) fn process(input: Vec<f32>, rate: u32, mix: &PocketSettings) -> Vec<f32> {
+pub(crate) fn process(input: Vec<f32>, rate: u32, mix: &PocketSettings) -> Vec<f32> {
     if mix.noise_db == 0. && mix.presence_db == 0. {
         return input;
     }
