@@ -101,8 +101,13 @@ The `Settings` submenu holds everything customizable:
     like 25/10, settles it for that text.
 - `Persian (<Model>)` — everything for Persian speech:
   - `Model` selects Tiny Ava v2 (Mana, the default),
-    Pocket v2, Pocket v1, or Piper.
-  - `Voice` lists speakers for the selected model. Pocket v2 adds Dariush
+    Pokka, Pocket v2, Pocket v1, or Piper.
+  - `Voice` lists speakers for the selected model. Pokka ships with Mana
+    (`pokka-mana`). Its optional Ravi speaker (`pokka-ravi`) shares the same
+    weights. Install a private Ravi profile with its pronunciation model at
+    `models/pokka-ravi/ravi.pokka` and restart to use it in the menu,
+    CLI and local HTTP API. Keep the Mana download installed.
+    Pocket v2 adds Dariush
     when `models/pocket-v2-dariush/dariush.onnx` is installed. Tiny Ava v2
     shares a single model between Mana (`tiny-ava-v2`), Parisa
     (`tiny-ava-v2-parisa`) and the private Dariush · Fast

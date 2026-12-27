@@ -1,12 +1,13 @@
 //! Native CPU inference shared by the desktop and arm64 Readly.
-//! Only the Q8 weights are downloaded. The tokenizer, Persian preset and
-//! decoding profile are pinned together in the versioned Dorna core.
+//! Both speakers share the Q8 download. Mana is built in and Ravi is read
+//! from an optional local file. Neither application distributes that preset.
+use crate::persian::ravi::Reader;
 use crate::pocket::{audio::apply_speed, speech::Profile};
 use pokka_core::{GenParams, PokkaFrontend, PokkaModel, StreamSilenceTrimmer};
 use std::{collections::HashMap, path::Path};
 
 #[derive(serde::Deserialize)]
-struct Reading {
+pub(crate) struct Reading {
     max_tokens: usize,
     sentence_ms: usize,
     paragraph_ms: usize,
@@ -15,9 +16,14 @@ struct Reading {
     spellings: HashMap<String, String>,
 }
 
+pub const RAVI_FILE: &str = "ravi.pokka";
+pub const RAVI_BYTES: u64 = 127_630_230;
+
 fn reading() -> Result<Reading, String> {
-    let spec: Reading = serde_json::from_str(include_str!("../assets/persian/pokka-reading.json"))
-        .map_err(|_| "Invalid Pokka reading profile. Update the voice engine.")?;
+    serde_json::from_str(include_str!("../assets/persian/pokka-reading.json"))
+        .map_err(|_| "Invalid Pokka reading profile. Update the voice engine.".into())
+}
+fn validate(spec: &Reading) -> Result<(), String> {
     if spec.max_tokens == 0
         || spec.max_tokens > GenParams::default().max_steps
         || spec.buffer_ms == 0
@@ -27,21 +33,56 @@ fn reading() -> Result<Reading, String> {
     {
         return Err("Invalid Pokka timing or token budget. Update the voice engine.".into());
     }
-    Ok(spec)
+    Ok(())
+}
+
+fn shared_dir(file: &Path) -> Result<std::path::PathBuf, String> {
+    let dir = file.parent().ok_or("Choose the Pokka model folder.")?;
+    if file.file_name().is_some_and(|s| s == "model.safetensors") {
+        return Ok(dir.to_owned());
+    }
+    if file.file_name().is_none_or(|s| s != RAVI_FILE) {
+        return Err("Choose a Pokka model or Ravi profile.".into());
+    }
+    let root = dir.parent().ok_or("Choose the Pokka models directory.")?;
+    let models: serde_json::Value =
+        serde_json::from_str(include_str!("../assets/persian/models.json"))
+            .map_err(|_| "Invalid Pokka catalog.")?;
+    let base = &models["pokka-mana"];
+    let sha = base["sha256"].as_str().ok_or("Missing Pokka revision.")?;
+    let folder = if base["original"] == sha {
+        "pokka-mana".to_owned()
+    } else {
+        format!("pokka-mana-{sha}")
+    };
+    Ok(root.join(folder))
 }
 
 pub struct Pokka {
     model: PokkaModel,
     frontend: PokkaFrontend,
     spec: Reading,
+    ravi: Option<Reader>,
 }
 
 impl Pokka {
     pub fn open(file: &Path) -> Result<Self, String> {
-        let dir = file.parent().ok_or("Choose the Pokka model folder.")?;
-        if file.file_name().is_none_or(|f| f != "model.safetensors") || !file.is_file() {
+        let dir = shared_dir(file)?;
+        let local = file.file_name().is_some_and(|s| s == RAVI_FILE);
+        if !dir.join("model.safetensors").is_file() {
             return Err("Download Pokka · Mana before reading.".into());
         }
+        let (spec, ravi, preset) = if local {
+            let (spec, reader, voice) = Reader::load(file)?;
+            (spec, Some(reader), voice)
+        } else {
+            (
+                reading()?,
+                None,
+                include_bytes!("../assets/persian/pokka-fa.safetensors").to_vec(),
+            )
+        };
+        validate(&spec)?;
         // from_dir streams the large tensor file. Avoid materializing another
         // half gigabyte of weights while loading on a phone.
         let path = dir.join("config.json");
@@ -56,11 +97,8 @@ impl Pokka {
         let mut model = PokkaModel::from_dir(dir, true)
             .map_err(|_| "Cannot load the Pokka Q8 weights. Download Pokka again.")?;
         model
-            .add_voice_safetensors(
-                "fa",
-                include_bytes!("../assets/persian/pokka-fa.safetensors"),
-            )
-            .map_err(|_| "Cannot load the Mana preset. Update the voice engine.")?;
+            .add_voice_safetensors("fa", &preset)
+            .map_err(|_| "Cannot load the selected Pokka profile. Check the voice files.")?;
         let frontend = PokkaFrontend::from_tokenizer_json(include_str!(
             "../assets/persian/pokka-tokenizer.json"
         ))
@@ -68,7 +106,8 @@ impl Pokka {
         Ok(Self {
             model,
             frontend,
-            spec: reading()?,
+            spec,
+            ravi,
         })
     }
 
@@ -87,14 +126,15 @@ impl Pokka {
         if !speed.is_finite() || speed <= 0.0 {
             return Err("Choose a positive speech speed.".into());
         }
-        let text = crate::persian::pokka_text(text, profile, &self.spec.spellings)?;
+        let text =
+            crate::persian::pokka_text(text, profile, &self.spec.spellings, self.ravi.as_ref())?;
         let pieces = self
             .frontend
             .split_text_for_tts(&text, "fa", None, self.spec.max_tokens);
         let (frames, voice) = self
             .model
             .resolve_voice("fa", None)
-            .map_err(|_| "The Mana preset is unavailable.")?;
+            .map_err(|_| "The selected Pokka profile is unavailable.")?;
         let samples = |ms: usize| ms * self.rate() as usize / 1000;
         if pieces.is_empty() {
             return Err("Pokka needs readable Persian text.".into());
@@ -178,10 +218,19 @@ mod tests {
         let spec = reading().unwrap();
         crate::persian::with_request(Default::default(), "", "", || {
             let rendered =
-                crate::persian::pokka_text("«ابی»،  اَبی! کتابی؟", &profile, &spec.spellings)
+                crate::persian::pokka_text("«ابی»،  اَبی! کتابی؟", &profile, &spec.spellings, None)
                     .unwrap();
             assert_eq!(rendered, "«اِبی»،  اَبی! کتابی؟");
         });
+    }
+
+    #[test]
+    fn local_profile_resolves_the_shared_download() {
+        let base = Path::new("voices/pokka-mana/model.safetensors");
+        let preset = Path::new("voices/pokka-ravi/ravi.pokka");
+        assert_eq!(shared_dir(preset).unwrap(), shared_dir(base).unwrap());
+        assert!(shared_dir(Path::new("voices/pokka-ravi/unknown.bin")).is_err());
+        validate(&reading().unwrap()).unwrap();
     }
 
     #[test]

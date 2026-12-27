@@ -50,11 +50,13 @@ pub fn version() -> &'static str {
     &MODEL.version
 }
 
-fn predict(words: &[&str], i: usize) -> Option<String> {
-    let entry = MODEL.words.get(words[i])?;
+#[path = "pocket/ravi.rs"]
+pub(crate) mod ravi;
+
+fn context_scores(words: &[&str], i: usize, entry: &Word, radius: usize) -> Vec<f64> {
     let mut features = BTreeSet::new();
-    let lo = i.saturating_sub(MODEL.radius);
-    let hi = words.len().min(i + MODEL.radius + 1);
+    let lo = i.saturating_sub(radius);
+    let hi = words.len().min(i + radius + 1);
     for (j, w) in words.iter().enumerate().take(hi).skip(lo) {
         if j == i {
             continue;
@@ -88,6 +90,16 @@ fn predict(words: &[&str], i: usize) -> Option<String> {
             }
         }
     }
+    scores
+}
+
+fn predict(words: &[&str], i: usize) -> Option<String> {
+    let entry = MODEL.words.get(words[i])?;
+    let scores = context_scores(words, i, entry, MODEL.radius);
+    winner(&scores, MODEL.min_margin).map(|i| entry.labels[i].clone())
+}
+
+fn winner(scores: &[f64], minimum: f64) -> Option<usize> {
     let best = (0..scores.len()).max_by(|&a, &b| scores[a].total_cmp(&scores[b]))?;
     let second = scores
         .iter()
@@ -95,7 +107,7 @@ fn predict(words: &[&str], i: usize) -> Option<String> {
         .filter(|(j, _)| *j != best)
         .map(|(_, x)| *x)
         .fold(f64::NEG_INFINITY, f64::max);
-    (scores[best] - second >= MODEL.min_margin).then(|| entry.labels[best].clone())
+    (scores[best] - second >= minimum).then_some(best)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -338,10 +350,11 @@ pub(crate) fn pokka_text(
     text: &str,
     profile: &crate::pocket::speech::Profile,
     spellings: &HashMap<String, String>,
+    ravi: Option<&ravi::Reader>,
 ) -> Result<String, String> {
     let text = crate::latin_fa::persianize(text).text;
     let mut rendered = String::new();
-    with_dictionary(|req| {
+    with_dictionary(|req| -> Result<(), String> {
         for clause in text.split_inclusive(['،', '؛', ':', ',', '.', '!', '؟', '?', '\n']) {
             let parts: Vec<_> = clause.split_whitespace().collect();
             let words: Vec<_> = parts
@@ -351,13 +364,23 @@ pub(crate) fn pokka_text(
             let clean: Vec<_> = words.iter().map(|s| basic(s)).collect();
             let keys: Vec<_> = clean.iter().map(String::as_str).collect();
             let choices = hints(req, &keys);
+            let readings = ravi.map(|r| r.predict(&keys)).transpose()?;
             let mut tail = clause;
             for (i, part) in parts.iter().enumerate() {
                 let (space, rest) = tail.split_once(part).expect("word came from this clause");
                 rendered.push_str(space);
                 tail = rest;
                 let word = words[i];
-                let ph = choices[i].clone().or_else(|| profile.reading(word));
+                let ph = choices[i]
+                    .clone()
+                    .or_else(|| profile.reading(word))
+                    .or_else(|| {
+                        readings
+                            .as_ref()?
+                            .get(i)?
+                            .clone()
+                            .filter(|v| spellings.contains_key(v))
+                    });
                 let replacement = ph.as_ref().and_then(|v| {
                     spellings.get(v).map(String::as_str).or_else(|| {
                         MARKED
@@ -372,14 +395,22 @@ pub(crate) fn pokka_text(
                         && basic(v).replace('و', "") == word.replace('و', "")
                 }) {
                     rendered.push_str(&part.replacen(word, v, 1));
+                } else if !word.is_empty()
+                    && choices[i].is_none()
+                    && !word.chars().any(diacritic)
+                    && !word.ends_with('ه')
+                    && ravi.is_some_and(|r| r.family_link(&keys, i))
+                {
+                    rendered.push_str(&part.replacen(word, &format!("{word}ِ"), 1));
                 } else {
                     rendered.push_str(part)
                 }
             }
             rendered.push_str(tail);
         }
+        Ok(())
     })
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())??;
     Ok(rendered)
 }
 

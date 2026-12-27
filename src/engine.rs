@@ -221,6 +221,8 @@ pub enum PersianVoice {
     Mana,
     #[serde(rename = "pokka-mana")]
     PokkaMana,
+    #[serde(rename = "pokka-ravi")]
+    PokkaRavi,
     #[serde(rename = "tiny-ava-v2-parisa")]
     Parisa,
     #[serde(rename = "tiny-ava-v2-dariush")]
@@ -247,7 +249,7 @@ pub enum PersianVoice {
 }
 
 /// All Persian voices, in menu order (Tiny Ava first: it is the default).
-pub const PERSIAN_VOICES: [PersianVoice; 13] = [
+pub const PERSIAN_VOICES: [PersianVoice; 14] = [
     PersianVoice::Mana,
     PersianVoice::Parisa,
     PersianVoice::AvaDariush,
@@ -255,6 +257,7 @@ pub const PERSIAN_VOICES: [PersianVoice; 13] = [
     PersianVoice::PocketDariush,
     PersianVoice::ManaDariush,
     PersianVoice::PokkaMana,
+    PersianVoice::PokkaRavi,
     PersianVoice::Pocket,
     PersianVoice::Amir,
     PersianVoice::Gyro,
@@ -315,6 +318,7 @@ impl PersianVoice {
             "tiny-ava-v2-dariush" => Some(Self::AvaDariush),
             "pocket-v2-dariush" => Some(Self::PocketDariush),
             "pokka-mana" => Some(Self::PokkaMana),
+            "pokka-ravi" => Some(Self::PokkaRavi),
             "mana-dariush" => Some(Self::ManaDariush),
             "pocket-v2" => Some(Self::PocketV2),
             "pocket" => Some(Self::Pocket),
@@ -335,6 +339,7 @@ impl PersianVoice {
             Self::AvaDariush => "tiny-ava-v2-dariush",
             Self::PocketDariush => "pocket-v2-dariush",
             Self::PokkaMana => "pokka-mana",
+            Self::PokkaRavi => "pokka-ravi",
             Self::ManaDariush => "mana-dariush",
             Self::PocketV2 => "pocket-v2",
             Self::Pocket => "pocket",
@@ -357,6 +362,7 @@ impl PersianVoice {
             Self::AvaDariush => "Dariush · Fast",
             Self::PocketDariush => "Dariush",
             Self::PokkaMana => "Mana",
+            Self::PokkaRavi => "Ravi",
             Self::ManaDariush => "Dariush · Dorna",
             Self::PocketV2 => "Pocket v2",
             Self::Pocket => "Pocket v1",
@@ -377,6 +383,7 @@ impl PersianVoice {
             Self::AvaDariush => "Tiny Ava v2 (Dariush · Fast)",
             Self::PocketDariush => "Pocket v2 (Dariush)",
             Self::PokkaMana => "Pokka (Mana)",
+            Self::PokkaRavi => "Pokka (Ravi)",
             Self::ManaDariush => "Tiny Ava v2 (Mana → Dariush)",
             Self::PocketV2 => "Pocket v2 (best quality)",
             Self::Pocket => "Pocket v1",
@@ -391,7 +398,7 @@ impl PersianVoice {
     /// Directory name under the models root.
     pub fn dir_name(self) -> &'static str {
         match self {
-            Self::AvaDariush => self.id(),
+            Self::AvaDariush | Self::PokkaRavi => self.id(),
             Self::Mana | Self::Parisa => &persian_model("tiny-ava-v2").directory,
             Self::PocketDariush => "pocket-v2-dariush",
             Self::PokkaMana => &persian_model("pokka-mana").directory,
@@ -413,6 +420,7 @@ impl PersianVoice {
             Self::Mana | Self::Parisa => "tiny-ava-v2.onnx",
             Self::PocketDariush => "dariush.onnx",
             Self::PokkaMana => "model.safetensors",
+            Self::PokkaRavi => crate::pokka::RAVI_FILE,
             Self::ManaDariush => "voice.json",
             Self::PocketV2 => "pocket-farsi-v2.onnx",
             Self::Pocket => "pocket-farsi-v1.onnx",
@@ -429,7 +437,7 @@ impl PersianVoice {
     /// `models::download`).
     pub fn url(self) -> &'static str {
         match self {
-            Self::AvaDariush => "",
+            Self::AvaDariush | Self::PokkaRavi => "",
             Self::Mana | Self::Parisa => persian_model("tiny-ava-v2").url,
             Self::PocketDariush => "",
             Self::PokkaMana => persian_model("pokka-mana").url,
@@ -465,6 +473,7 @@ impl PersianVoice {
             | Self::Parisa
             | Self::AvaDariush
             | Self::PokkaMana
+            | Self::PokkaRavi
             | Self::ManaDariush
             | Self::PocketDariush
             | Self::Pocket
@@ -490,6 +499,7 @@ impl PersianVoice {
             | Self::Parisa
             | Self::AvaDariush
             | Self::PokkaMana
+            | Self::PokkaRavi
             | Self::ManaDariush
             | Self::PocketDariush
             | Self::Pocket
@@ -500,7 +510,7 @@ impl PersianVoice {
     pub fn local_only(self) -> bool {
         matches!(
             self,
-            Self::PocketDariush | Self::ManaDariush | Self::AvaDariush
+            Self::PocketDariush | Self::ManaDariush | Self::AvaDariush | Self::PokkaRavi
         )
     }
 
@@ -512,6 +522,7 @@ impl PersianVoice {
                 | Self::Parisa
                 | Self::AvaDariush
                 | Self::PokkaMana
+                | Self::PokkaRavi
                 | Self::ManaDariush
                 | Self::PocketDariush
                 | Self::Pocket
@@ -1228,6 +1239,14 @@ mod tests {
                 "Mana",
                 "pokka-mana",
                 "model.safetensors",
+            ),
+            (
+                PersianVoice::PokkaRavi,
+                "pokka-ravi",
+                "Pokka (Ravi)",
+                "Ravi",
+                "pokka-ravi",
+                "ravi.pokka",
             ),
             (
                 PersianVoice::PocketV2,

@@ -530,7 +530,7 @@ impl PersianModel {
 
     fn from_voice(voice: PersianVoice) -> Self {
         match voice {
-            PersianVoice::PokkaMana => Self::Pokka,
+            PersianVoice::PokkaMana | PersianVoice::PokkaRavi => Self::Pokka,
             PersianVoice::PocketV2 | PersianVoice::PocketDariush => Self::PocketV2,
             PersianVoice::Mana
             | PersianVoice::Parisa
@@ -547,7 +547,7 @@ impl PersianModel {
 
     fn menu_label(self) -> &'static str {
         match self {
-            Self::Pokka => "Pokka · Mana (~487 MB)",
+            Self::Pokka => "Pokka (~487 MB)",
             Self::TinyAvaV2 => "Tiny Ava v2 (~36 MB)",
             Self::PocketV2 => "Pocket v2 (~230 MB)",
             Self::PocketV1 => "Pocket v1 (~230 MB)",
@@ -3480,6 +3480,7 @@ fn english_menu_title(model: ModelVariant, voice_name: &str) -> String {
 fn persian_menu_title(voice: PersianVoice) -> String {
     match voice {
         PersianVoice::PokkaMana => "Persian (Pokka · Mana)".into(),
+        PersianVoice::PokkaRavi => "Persian (Pokka · Ravi)".into(),
         PersianVoice::Mana => "Persian (Tiny Ava v2 · Mana)".into(),
         PersianVoice::Parisa => "Persian (Tiny Ava v2 · Parisa)".into(),
         PersianVoice::AvaDariush => "Persian (Tiny Ava v2 · Dariush · Fast)".into(),
@@ -3495,7 +3496,7 @@ fn persian_menu_title(voice: PersianVoice) -> String {
 fn persian_voice_menu_state(voice: PersianVoice) -> (&'static str, bool) {
     match PersianModel::from_voice(voice) {
         PersianModel::PocketV2 => ("Voice (Pocket v2)", true),
-        PersianModel::Pokka => ("Voice · Mana", false),
+        PersianModel::Pokka => ("Voice (Pokka)", true),
         PersianModel::TinyAvaV2 => ("Voice (Tiny Ava v2)", true),
         PersianModel::PocketV1 => ("Voice: Default (built-in)", false),
         PersianModel::Piper => ("Voice (Piper)", true),

@@ -63,6 +63,7 @@ impl ModelId {
             Self::English(variant) => variant.label(),
             Self::Persian(
                 voice @ (PersianVoice::PokkaMana
+                | PersianVoice::PokkaRavi
                 | PersianVoice::Mana
                 | PersianVoice::Parisa
                 | PersianVoice::AvaDariush
@@ -203,6 +204,13 @@ pub fn model_dir(root: &Path, model: ModelId) -> PathBuf {
 
 /// True when every required file is present in the install dir.
 pub fn is_installed(root: &Path, model: ModelId) -> bool {
+    if model == ModelId::Persian(PersianVoice::PokkaRavi) {
+        let preset = model_dir(root, model).join(crate::pokka::RAVI_FILE);
+        return is_installed(root, ModelId::Persian(PersianVoice::PokkaMana))
+            && preset
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == crate::pokka::RAVI_BYTES);
+    }
     if matches!(model, ModelId::Persian(PersianVoice::AvaDariush))
         && !is_installed(root, ModelId::Persian(PersianVoice::Mana))
     {
@@ -554,6 +562,15 @@ mod tests {
             if matches!(model, ModelId::Persian(PersianVoice::AvaDariush)) {
                 assert!(!is_installed(&dir, model));
                 stub_install(&dir, ModelId::Persian(PersianVoice::Mana));
+            }
+            if model == ModelId::Persian(PersianVoice::PokkaRavi) {
+                let path = model_dir(&dir, model).join(crate::pokka::RAVI_FILE);
+                std::fs::File::create(path)
+                    .unwrap()
+                    .set_len(crate::pokka::RAVI_BYTES)
+                    .unwrap();
+                assert!(!is_installed(&dir, model));
+                stub_install(&dir, ModelId::Persian(PersianVoice::PokkaMana));
             }
             assert!(is_installed(&dir, model), "model {model:?}");
             // One missing file flips it back.

@@ -187,7 +187,7 @@ pub fn load_persian_engine(
     voice: PersianVoice,
 ) -> Result<Box<dyn Synth>, String> {
     match voice {
-        PersianVoice::PokkaMana => {
+        PersianVoice::PokkaMana | PersianVoice::PokkaRavi => {
             crate::pokka::Pokka::open(&models_root.join(voice.dir_name()).join(voice.model_file()))
                 .map(|v| Box::new(v) as Box<dyn Synth>)
         }
