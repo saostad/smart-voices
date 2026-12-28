@@ -30,6 +30,7 @@ pub mod sanitize;
 pub mod settings;
 pub mod shortcuts;
 pub mod tiny_ava;
+mod voice_guide;
 pub mod word_timing;
 pub mod zonos;
 

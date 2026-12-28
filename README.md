@@ -8,9 +8,8 @@ that uses almost no CPU or memory when idle.
 How it works: the app watches your clipboard, cleans up Markdown for speech
 (tables read row by row, lists with ordinals, code announced instead of
 spelled out, links shortened to site names, emoji removed), and reads it with
-an on-device voice. English uses the Kokoro voice; Persian text automatically
-switches to a Persian Piper voice. Everything runs on your computer — no text
-ever leaves it.
+an on-device voice. Persian text automatically switches to your chosen
+Persian voice. Speech generation runs on your computer.
 
 ## Downloads
 
@@ -52,7 +51,9 @@ letting the download finish for next time.
 | Phonon voices (37 English voices) | ~9.5 MB | First reading with a Phonon voice other than Default |
 | Zonos (studio-quality English, for fast computers) | ~1.1 GB | Only if you pick it in Settings |
 | Persian voice (Tiny Ava v2 · Mana, default) | ~36 MB | First Persian reading (English-only use never downloads it) |
-| Persian voice (Pocket, best quality) | ~230 MB | Only if you pick a Pocket voice in Settings |
+| Persian voice (Pokka · Mana) | ~487 MB | Also used by the private full Ravi profile |
+| Persian voice (Pokka · Ravi Mini) | ~132 MB | Mini weights, requires the private Ravi profile |
+| Persian voice (Pocket v1 or v2) | ~230 MB | Only if you pick a Pocket voice in Settings |
 | Persian voice (Piper, smaller) | ~67 MB | Only if you pick a Piper voice in Settings |
 
 You can also pre-download from a terminal:
@@ -100,9 +101,19 @@ The `Settings` submenu holds everything customizable:
     that could be either. A date elsewhere in the text that can only be one way,
     like 25/10, settles it for that text.
 - `Persian (<Model>)` — everything for Persian speech:
-  - `Model` selects Tiny Ava v2 (Mana, the default),
-    Pokka, Pocket v2, Pocket v1, or Piper.
-  - `Voice` lists speakers for the selected model. Pokka ships with Mana
+  - `Voice` lets you compare and select speakers across all Persian models.
+    Each row gives the voice, its sound and its generation speed relative
+    to full Ravi on each device. For example, Ravi Mini produces about
+    twice as much speech per second on Pixel 11 Pro and 2.6 times as much
+    on Mac Studio. Reading Speed controls playback separately. The selected
+    voice also shows the estimated time to generate ten seconds of speech.
+  - `Model` shows the speaker each shortcut selects and the approximate
+    model size. Tiny Ava v2 starts with Mana. Piper remembers your last choice.
+  - Sound descriptions are listening impressions. Speed estimates use the same
+    four Persian passages after warm-up at normal speed. Pixel 11 Pro figures
+    match Readly. Mac Studio figures use the median throughput of three runs
+    in Smart Voices. Desktop-only voices show just the Mac estimate.
+  - Pokka ships with Mana
     (`pokka-mana`). Its optional Ravi speaker (`pokka-ravi`) shares the same
     weights. Install a private Ravi profile with its pronunciation model at
     `models/pokka-ravi/ravi.pokka` and restart to use it in the menu,
@@ -554,8 +565,11 @@ Connections close after one response; send `Content-Length` for request bodies.
 Chunked transfer encoding is rejected with 400. Shutdown drains admitted synthesis
 jobs, not uploads.
 `GET /v1/capabilities` lists English and Persian models, installation state,
-voices, available encoders, languages and limits. WAV is built in; Ogg Opus
-and MP3 require ffmpeg with libopus/libmp3lame.
+voices, available encoders, languages and limits. Each Persian model includes
+a `guide` with `gender`, `sound`, `mac` and, for voices shared with Readly,
+`pixel`. Each benchmark reports `device`, `relative` (speed vs Ravi) and
+`secondsForTen` (estimated seconds to generate ten seconds of speech).
+WAV is built in. Ogg Opus and MP3 require ffmpeg with libopus/libmp3lame.
 
 `POST /v1/speak` accepts JSON only; unknown fields are rejected:
 

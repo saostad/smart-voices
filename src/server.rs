@@ -577,10 +577,14 @@ fn capabilities(settings: &Settings, root: &Path) -> Value {
     }
     for voice in crate::engine::PERSIAN_VOICES {
         let model = ModelId::Persian(voice);
-        if voice.local_only() && !crate::models::is_installed(root, model) {
+        let installed = crate::models::is_installed(root, model);
+        if voice.local_only() && !installed {
             continue;
         }
-        models.push(json!({"id":voice.id(),"label":model.label(),"languages":["fa"],"installed":crate::models::is_installed(root, model)}));
+        models.push(json!({
+            "id": voice.id(), "label": model.label(), "languages": ["fa"],
+            "installed": installed, "guide": voice.guide(),
+        }));
         voices.insert(voice.id().into(), json!([voice.id()]));
     }
     let formats: Vec<_> = [
@@ -2245,6 +2249,27 @@ mod tests {
                 .all(|m| m["installed"] == false)
         );
     }
+    #[test]
+    fn capabilities_show_voice_guides_without_revealing_uninstalled_private_voices() {
+        let root = std::env::temp_dir().join(format!("smart-voices-guides-{}", std::process::id()));
+        assert!(!root.exists());
+        let caps = capabilities(&Settings::default(), &root);
+        let models = caps["models"].as_array().unwrap();
+        for voice in crate::engine::PERSIAN_VOICES {
+            let model = models.iter().find(|m| m["id"] == voice.id());
+            assert_eq!(model.is_some(), !voice.local_only());
+            if let Some(model) = model {
+                assert_eq!(caps["voices"][voice.id()], json!([voice.id()]));
+                assert!(model["guide"]["sound"].is_string());
+                assert_eq!(model["guide"]["mac"]["device"], "Mac Studio");
+            }
+        }
+        let mana = models.iter().find(|m| m["id"] == "tiny-ava-v2").unwrap();
+        assert_eq!(mana["guide"]["gender"], "Female");
+        assert_eq!(mana["guide"]["pixel"]["relative"], "≈12.4×");
+        assert_eq!(mana["guide"]["mac"]["relative"], "≈5.8×");
+    }
+
     #[test]
     fn token_comparison_handles_prefix_length_and_absence() {
         let hash = digest("secret");

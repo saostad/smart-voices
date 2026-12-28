@@ -209,9 +209,7 @@ impl ModelVariant {
     }
 }
 
-/// Persian voices: Tiny Ava v2 (Mana, default), Pocket v2 (best quality),
-/// Pocket v1, plus the Piper voices. Each Tiny Ava / Pocket voice is one shared
-/// model; each Piper voice is its own model.
+/// Persian voices. Tiny Ava v2 (Mana) is the default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PersianVoice {
@@ -229,7 +227,7 @@ pub enum PersianVoice {
     Parisa,
     #[serde(rename = "tiny-ava-v2-dariush")]
     AvaDariush,
-    /// Pocket TTS Farsi v2 (best quality).
+    /// Pocket TTS Farsi v2 (Dorna Radio).
     #[serde(rename = "pocket-v2")]
     PocketV2,
     #[serde(rename = "pocket-v2-dariush")]
@@ -356,10 +354,7 @@ impl PersianVoice {
         }
     }
 
-    /// Short label for the `Persian Voice` submenu: just the name. The
-    /// submenu's `Piper (smaller, faster)` header already says what Piper
-    /// means; [`label`](Self::label) keeps the full text for the CLI and the
-    /// status line.
+    /// Speaker or built-in voice name, also used for MP3 comparisons.
     pub fn short_label(self) -> &'static str {
         match self {
             Self::Mana => "Mana",
@@ -380,8 +375,7 @@ impl PersianVoice {
         }
     }
 
-    /// Human-readable label for the Settings menu. Tiny Ava and Pocket v2
-    /// explain their strengths; the Piper names are just names.
+    /// Human-readable label for download progress and status.
     pub fn label(self) -> &'static str {
         match self {
             Self::Mana => "Tiny Ava v2 (Mana)",
@@ -392,7 +386,7 @@ impl PersianVoice {
             Self::PokkaRavi => "Pokka (Ravi)",
             Self::PokkaRaviMini => "Pokka (Ravi Mini)",
             Self::ManaDariush => "Tiny Ava v2 (Mana → Dariush)",
-            Self::PocketV2 => "Pocket v2 (best quality)",
+            Self::PocketV2 => "Pocket v2 (Dorna Radio)",
             Self::Pocket => "Pocket v1",
             Self::Amir => "Amir (Piper — smaller, faster)",
             Self::Gyro => "Gyro (Piper — smaller, faster)",
@@ -1273,7 +1267,7 @@ mod tests {
             (
                 PersianVoice::PocketV2,
                 "pocket-v2",
-                "Pocket v2 (best quality)",
+                "Pocket v2 (Dorna Radio)",
                 "Pocket v2",
                 "pocket-farsi-v2",
                 "pocket-farsi-v2.onnx",
