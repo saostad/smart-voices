@@ -247,7 +247,9 @@ impl Pokka {
             return Err("Pokka needs readable Persian text.".into());
         }
         let mut params = GenParams::default();
-        for (index, (piece, paragraph)) in pieces.iter().enumerate() {
+        let mut pending = std::collections::VecDeque::from(pieces);
+        while let Some((written, paragraph)) = pending.pop_front() {
+            let piece = written.as_str();
             if stopped() {
                 return Ok(());
             }
@@ -265,7 +267,10 @@ impl Pokka {
                         + attempt as u64 * u64::from(settings.ravi_mini_stride);
                 } else if reviewed {
                     params.seed = GenParams::default().seed;
-                    if attempt != 0 && candidate == *piece {
+                    if attempt != 0
+                        && (candidate == piece
+                            || candidate == ravi_reading::candidate(piece, attempt - 1))
+                    {
                         params.seed = params.seed.wrapping_add(attempt as u64);
                     }
                 }
@@ -334,15 +339,26 @@ impl Pokka {
                 accepted = Some(wave);
                 break;
             }
-            let mut wave = accepted.ok_or(RAVI_REJECTED)?;
+            let Some(mut wave) = accepted else {
+                if stopped() {
+                    return Ok(());
+                }
+                let (first, second) = ravi_reading::shorter(piece).ok_or(RAVI_REJECTED)?;
+                eprintln!(
+                    "warn: fallback: true, attempted=ravi_take, reason=unstable_phrase, taken=shorter_phrases"
+                );
+                pending.push_front((second.to_owned(), paragraph));
+                pending.push_front((first.to_owned(), false));
+                continue;
+            };
             if stopped() {
                 return Ok(());
             }
             let pause = if reviewed && ravi_reading::before_advice(piece) {
                 settings.ravi_advice_pause_ms
-            } else if index + 1 == pieces.len() {
+            } else if pending.is_empty() {
                 0
-            } else if *paragraph {
+            } else if paragraph {
                 self.spec.paragraph_ms
             } else {
                 self.spec.sentence_ms

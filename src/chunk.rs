@@ -75,6 +75,12 @@ impl SpeechChunker {
             }
             let mut texts: Vec<String> = Vec::new();
             for sentence in split_sentences(trimmed) {
+                if !sentence.chars().any(char::is_alphanumeric)
+                    && let Some(previous) = texts.last_mut()
+                {
+                    previous.push_str(&sentence);
+                    continue;
+                }
                 texts.extend(self.split_sentence(&sentence, &mut chunk_index));
             }
             let last = texts.len().saturating_sub(1);
@@ -299,7 +305,14 @@ fn split_sentences(text: &str) -> Vec<String> {
             let at_end = end >= chars.len();
             let followed_by_space = !at_end && chars[end].is_whitespace();
             let cjk = matches!(c, '。' | '！' | '？' | '؟');
+            // A list marker isn't its own utterance. In particular, short
+            // standalone numerals can run until a reader's duration limit.
+            let list_marker = c == '.'
+                && followed_by_space
+                && index > start
+                && chars[start..index].iter().all(|c| c.is_numeric());
             if (cjk || at_end || followed_by_space)
+                && !list_marker
                 && !(c == '.' && is_abbreviation_before(&chars, index))
             {
                 let sentence: String = chars[start..end].iter().collect();
@@ -330,7 +343,7 @@ fn is_sentence_terminal(c: char) -> bool {
 
 /// Closing quotes/brackets that may follow sentence punctuation.
 fn is_closing(c: char) -> bool {
-    matches!(c, '"' | '\'' | '”' | '’' | ')' | ']')
+    matches!(c, '"' | '\'' | '”' | '’' | ')' | ']' | '»' | '）')
 }
 
 /// Abbreviations (lowercase) that never end a sentence.
@@ -637,5 +650,16 @@ mod tests {
             "chunk 1 is {} chars",
             result[0].text.chars().count()
         );
+    }
+    #[test]
+    fn number_and_parenthetical_closers_stay_with_their_text() {
+        assert_eq!(
+            split_sentences("۲. عنوان دوم. ادامه."),
+            ["۲. عنوان دوم.", "ادامه."]
+        );
+        let chunks =
+            SpeechChunker::new().chunks(&[seg("راهنما («الان وقت چیه؟»):", SpeechPause::Medium)]);
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].text, "راهنما («الان وقت چیه؟»):");
     }
 }

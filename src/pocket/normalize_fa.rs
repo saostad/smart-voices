@@ -331,6 +331,99 @@ pub(crate) fn title_head(word: &str) -> bool {
     )
 }
 
+/// In a mixed heading a leading list number belongs with its title. An
+/// isolated "one." makes a particularly unstable prompt for a short title.
+fn heading(text: &str) -> std::borrow::Cow<'_, str> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static LIST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^([0-9۰-۹٠-٩]+)\.[ \t]+").unwrap());
+    LIST.replace_all(text, "$1، ")
+}
+
+/// A link is only supplied for familiar noun pairs. Explicit marks and
+/// standalone uses such as "قیمت تغییر کرد" pass through.
+fn noun_links(text: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static N: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(نبض|قیمت|نرخ|بازار|شاخص|ارزش|مصالح|راهنمای|وام|پست)\b").unwrap()
+    });
+    N.replace_all(text, |m: &regex::Captures<'_>| {
+        let tail = &text[m.get(0).unwrap().end()..];
+        let next = tail
+            .strip_prefix(' ')
+            .unwrap_or_default()
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(['،', '؛', ':', '.', '؟', '»']);
+        match (&m[1], next) {
+            ("نبض", "بازار" | "نرخ") => "نَبضِ",
+            ("قیمت", "طلا" | "نقره" | "اسپات" | "دلار" | "امروز" | "مسکن") => {
+                "قیمتِ"
+            }
+            ("نرخ", "بهره" | "وام" | "رسمی" | "پرایم" | "پِرایم" | "هیلاک" | "ارز" | "تورم") => {
+                "نرخِ"
+            }
+            ("بازار", "فلزات" | "طلا" | "مسکن" | "ارز" | "نفت") => "بازارِ",
+            ("شاخص", "هزینه‌ی" | "مسکن" | "قیمت") => "شاخصِ",
+            ("ارزش", "ذوب" | "ذوبش" | "افزوده") => "ارزشِ",
+            ("مصالح", "ساختمانی") => "مَصالِحِ",
+            ("پست", "راهنمای" | "هفتگی" | "جدید") => "پُستِ",
+            ("راهنمای", "عملی" | "امروز" | "خرید" | "فروش") => "راهنمایِ",
+            ("وام", "مسکن") => "وامِ",
+            _ => &m[0],
+        }
+        .to_owned()
+    })
+    .into_owned()
+}
+
+/// Keep a decimal percentage in one spoken phrase, with the decimal
+/// marker pronounced explicitly (including leading zeros after the point).
+fn decimal_percent(text: &str) -> std::borrow::Cow<'_, str> {
+    use regex::{Captures, Regex};
+    use std::sync::LazyLock;
+    static PERCENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"([0-9۰-۹٠-٩]+)[.٫]([0-9۰-۹٠-٩]+)\s*[٪%]").unwrap());
+    PERCENT.replace_all(text, |m: &Captures<'_>| {
+        let say = |digits: &str| {
+            let folded: String = digits.chars().map(fold_digit).collect();
+            numbers_to_words(&folded).trim().to_owned()
+        };
+        format!("{} مُمَیِّز {} دَرصَد", say(&m[1]), say(&m[2]))
+    })
+}
+
+/// Parentheses are spoken as clause boundaries. Keep what is inside, including
+/// nested asides. A closing bracket after a question must not start a new take.
+pub(crate) fn reading_cues(text: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static BRACKETS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\s*[\(\)\[\]（）]+\s*").unwrap());
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[,،]\s*([،,؛:؟?!.])").unwrap());
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([؛:؟?!.])\s*[,،]").unwrap());
+    static ADD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)\+\s+").unwrap());
+    let text = decimal_percent(text);
+    let text = heading(&text);
+    let text = noun_links(&text);
+    if !text.contains(['(', ')', '[', ']', '（', '）', '+', '»']) {
+        return text;
+    }
+    let text = ADD.replace_all(&text, " و ");
+    let text = BRACKETS.replace_all(&text, "، ");
+    let text = text.replace("؟»", "»؟").replace("!»", "»!");
+    let text = BEFORE.replace_all(&text, "$1");
+    let text = AFTER.replace_all(&text, "$1");
+    text.trim()
+        .trim_matches(['،', ','])
+        .trim()
+        .replace("؟:", "؟")
+        .replace("!.", "!")
+}
+
 /// Normalise spoken text, retaining user-specified Persian short vowels.
 pub fn marked(text: &str) -> String {
     // Use the same internal hint as a written kasra. The G2P input stays
@@ -477,6 +570,37 @@ fn fold(text: &str, keep_marks: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brackets_keep_the_text_and_percentage() {
+        assert_eq!(decimal_percent("۷.۲۱٪"), decimal_percent("7.21%"));
+        assert_eq!(decimal_percent("۳٫۰۵٪"), "سه مُمَیِّز صفر پنج دَرصَد");
+        assert_eq!(reading_cues("۲. عنوان"), "۲، عنوان");
+        assert_eq!(
+            reading_cues("نبض بازار فلزات و نرخ وام مسکن"),
+            "نَبضِ بازارِ فلزات و نرخِ وامِ مسکن"
+        );
+        assert_eq!(
+            reading_cues("قیمت تغییر کرد، قیمتِ نفت"),
+            "قیمت تغییر کرد، قیمتِ نفت"
+        );
+        assert_eq!(
+            reading_cues("وام (نرخ (ثابت) سالانه)، تمام."),
+            "وام، نرخ، ثابت، سالانه، تمام."
+        );
+        assert_eq!(
+            reading_cues("(کل متن داخل پرانتز است.)"),
+            "کل متن داخل پرانتز است."
+        );
+        assert_eq!(
+            reading_cues("راهنما («الان وقت چیه؟»):"),
+            "راهنما، «الان وقت چیه»؟"
+        );
+        assert_eq!(
+            reading_cues("الف + ب (۷.۲۱٪) و ج"),
+            "الف و ب، هفت مُمَیِّز بیست و یک دَرصَد، و ج"
+        );
+    }
 
     #[test]
     fn folds_arabic_forms_and_diacritics() {

@@ -151,7 +151,7 @@ fn prepare(
     request: &Speak,
     dictionary: &crate::pronounce::Pronunciations,
 ) -> Result<Vec<crate::chunk::SpeechChunk>, ApiError> {
-    let chunks = match request.input {
+    let mut chunks = match request.input {
         Input::Markdown => crate::pipeline::prepare(
             &request.text,
             &crate::sanitize::SanitizerOptions::default(),
@@ -175,6 +175,23 @@ fn prepare(
             "empty_text",
             "No speakable text remains after cleanup",
         ));
+    }
+    // An explicit Persian reader should not reject a domain, heading or
+    // acronym list just because a natural chunk boundary isolated it.
+    if request.language == Language::Fa
+        && request.voice.as_deref() != Some("mana-dariush")
+        && request.text.chars().any(crate::lang::is_arabic_script)
+    {
+        for chunk in &mut chunks {
+            if crate::lang::chunk_language(&chunk.text) == Lang::English {
+                chunk.text = crate::pipeline::spoken_text(
+                    &chunk.text,
+                    Lang::Persian,
+                    dictionary,
+                    Default::default(),
+                );
+            }
+        }
     }
     for chunk in &chunks {
         let lang = crate::lang::chunk_language(&chunk.text);
@@ -2020,6 +2037,29 @@ mod tests {
         );
         assert!(allowed.starts_with("HTTP/1.1 200"), "{allowed}");
     }
+    #[test]
+    fn persian_requests_accept_mixed_headings_and_closing_punctuation() {
+        for text in [
+            "۲. Gold (XAU) / Silver (XAG)",
+            "نرخ Prime. Home Equity Loan",
+            "راهنما («چه کنم؟»):",
+        ] {
+            let req: Speak = serde_json::from_value(
+                json!({"text":text,"language":"fa","input":"plain","voice":"pokka-ravi"}),
+            )
+            .unwrap();
+            let out = prepare(&req, &crate::pronounce::Pronunciations::with_defaults()).unwrap();
+            assert!(
+                out.iter()
+                    .all(|c| crate::lang::chunk_language(&c.text) == Lang::Persian)
+            );
+            assert!(
+                out.iter()
+                    .all(|c| c.text.chars().any(char::is_alphanumeric))
+            );
+        }
+    }
+
     #[test]
     fn local_mana_receives_intact_persian_prompts() {
         let prompts = [

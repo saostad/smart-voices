@@ -109,6 +109,32 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
         LazyLock::new(|| Regex::new(r"\b(صدای|شنیدید، از|ترانه‌ای از|آهنگی از) ابی\b").unwrap());
     static ROAD: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\b(از جاده‌های آب[‌ ]?گرفته،? عبور نکنید)(?:\.|$)").unwrap());
+    // A percentage in a parenthetical aside can recur in the next
+    // clause of a long Ravi take. Finish that take at the closing bracket.
+    static RATE_ASIDE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[ \t]*[(（]([^()（）\n]*\d\s*[٪%][^()（）\n]*)[)）][،,]?").unwrap()
+    });
+    let input = RATE_ASIDE.replace_all(input, |m: &Captures<'_>| {
+        let tail = &input[m.get(0).unwrap().end()..];
+        if tail
+            .trim_start()
+            .starts_with(['.', '!', '؟', '?', '؛', ':'])
+            || tail.trim().is_empty()
+        {
+            m[0].to_owned()
+        } else {
+            format!(
+                "، {}.{}",
+                m[1].trim(),
+                if tail.starts_with(char::is_whitespace) {
+                    ""
+                } else {
+                    " "
+                }
+            )
+        }
+    });
+    let input = crate::pocket::normalize_fa::reading_cues(&input);
     let raw: String = input.chars().map(fold_digit).collect();
     let raw = calendar_dates(&raw);
     let mut text = if raw.contains(|c: char| c.is_ascii_digit()) {
@@ -168,6 +194,39 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
         .replace("سیاوش قمیشی", "سیاوش قُمیشی");
     ROAD.replace_all(&text, "$1!")
         .replace("آب‌گرفته، عبور نکنید!", "آب‌گرفته عبور نکنید!")
+}
+
+// A rejected take has emitted nothing. Re-plan only that span and keep
+// its neighbours in order. Every split strictly reduces the word count.
+pub(super) fn shorter(piece: &str) -> Option<(&str, &str)> {
+    let middle = piece.len() / 2;
+    let words: Vec<_> = piece
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .collect();
+    let mut at = 0;
+    let mut best = None;
+    let mut distance = usize::MAX;
+    for pair in words.windows(2) {
+        at += piece[at..].find(pair[0])? + pair[0].len();
+        let delta = at.abs_diff(middle);
+        let clause = pair[0].ends_with(['،', ',', '؛', ':', '—']);
+        // Prefer clause boundaries near the middle. Avoid breaking an
+        // ezafe pair or leaving a conjunction alone at a cut.
+        let linked = pair[0].ends_with('ِ') || matches!(pair[0], "و" | "یا" | "از" | "به" | "در");
+        let score = if linked {
+            delta + piece.len()
+        } else if clause {
+            delta / 2
+        } else {
+            delta
+        };
+        if score < distance {
+            distance = score;
+            best = Some(at);
+        }
+    }
+    best.map(|i| (piece[..i].trim(), piece[i..].trim()))
 }
 
 pub(super) fn before_advice(piece: &str) -> bool {
@@ -252,6 +311,36 @@ pub(super) fn pitch_outlier(pcm: &[f32], rate: usize, s: &PocketSettings) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rate_asides_end_before_an_unrelated_clause() {
+        let spoken = prepare("وام (الان ۷.۲۱٪)، سپس بازار را بررسی کن.", false);
+        assert_eq!(
+            spoken,
+            "وام، الان هفت مُمَیِّز بیست و یک دَرصَد. سپس بازار را بررسی کن."
+        );
+        assert_eq!(
+            prepare("وام (۷.۲۱٪).", false),
+            "وام، هفت مُمَیِّز بیست و یک دَرصَد."
+        );
+    }
+
+    #[test]
+    fn shorter_takes_do_not_lose_or_repeat_words() {
+        for text in [
+            "تولید و فروش، از ابتدای هفته",
+            "قیمتِ طلا و نقره",
+            "سه کلمه دیگر",
+            "صبح، فردا",
+        ] {
+            let (a, b) = shorter(text).unwrap();
+            assert_eq!(format!("{a} {b}"), text);
+            assert!(!a.is_empty() && !b.is_empty());
+        }
+        assert_eq!(shorter("یک"), None);
+        assert_eq!(shorter("یک ..."), None);
+        assert_eq!(shorter("قیمتِ طلا و نقره"), Some(("قیمتِ طلا", "و نقره")));
+    }
+
     #[test]
     fn news_readings_keep_the_vowel_and_link_the_day_to_the_month() {
         for (plain, expected) in [

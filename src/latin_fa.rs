@@ -174,16 +174,64 @@ fn convert_token(token: &str, approximated: &mut Vec<String>) -> String {
     converted.join(&ZWNJ.to_string())
 }
 
+// Read the components of an unspaced handle or domain only if the entire
+// name is covered. Never guess a word boundary in ordinary prose.
+fn identifier(token: &str) -> Option<String> {
+    let key = token.to_ascii_lowercase();
+    let mut tail = key.as_str();
+    let mut words = Vec::new();
+    while !tail.is_empty() {
+        let part = word_list()
+            .keys()
+            .filter(|w| tail.starts_with(w.as_str()))
+            .max_by_key(|w| w.len())?;
+        words.push(word_list()[part].as_str());
+        tail = &tail[part.len()..];
+    }
+    Some(words.join(" "))
+}
+
+fn notation(text: &str) -> String {
+    use regex::{Captures, Regex};
+    use std::sync::LazyLock;
+    static QUARTER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b[Qq]([1-4۱-۴١-٤])\b").unwrap());
+    static PATH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[a-zA-Z][a-zA-Z0-9_-]*(?:/[a-zA-Z0-9_-]+)+").unwrap());
+    static VS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bvs\.?\s+").unwrap());
+    static AND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*&\s*").unwrap());
+    let quarters = QUARTER.replace_all(text, |m: &Captures<'_>| match &m[1] {
+        "1" | "۱" | "١" => "کیو وان",
+        "2" | "۲" | "٢" => "کیو تو",
+        "3" | "۳" | "٣" => "کیو تری",
+        _ => "کیو فور",
+    });
+    let paths = PATH.replace_all(&quarters, |m: &Captures<'_>| {
+        if !m[0].contains(['-', '_']) && m[0].matches('/').count() == 1 {
+            return m[0].replace('/', " یا ");
+        }
+        m[0].replace('/', " اِسلَش ").replace('-', " دَش ")
+    });
+    let versus = VS.replace_all(&paths, "در برابر ");
+    AND.replace_all(&versus, " اَند ").into_owned()
+}
+
 /// Convert Latin-letter words in `text` to Persian spelling. Everything
 /// else is copied as is.
 #[must_use]
 pub fn persianize(text: &str) -> Persianized {
-    let chars: Vec<char> = text.chars().collect();
+    let prepared = if text.contains(|c: char| c.is_ascii_alphabetic()) {
+        notation(text)
+    } else {
+        text.to_owned()
+    };
+    let chars: Vec<char> = prepared.chars().collect();
     let mut result = String::with_capacity(text.len());
     let mut approximated: Vec<String> = Vec::new();
     let mut index = 0usize;
     while index < chars.len() {
         if chars[index].is_ascii_alphabetic() {
+            let start = index;
             let mut token = String::new();
             while index < chars.len() {
                 if chars[index].is_ascii_alphabetic() {
@@ -202,12 +250,39 @@ pub fn persianize(text: &str) -> Persianized {
                     break;
                 }
             }
-            result.push_str(&convert_token(&token, &mut approximated));
-            if chars.get(index).is_some_and(|&c| is_arabic_script(c)) {
+            let name = (start > 0 && matches!(chars[start - 1], '@' | '_'))
+                || chars[index..].starts_with(&[' ', 'د', 'ا', 'ت', ' '])
+                || chars.get(index) == Some(&'_');
+            let spoken = if name { identifier(&token) } else { None };
+            result.push_str(&spoken.unwrap_or_else(|| convert_token(&token, &mut approximated)));
+            if chars
+                .get(index)
+                .is_some_and(|&c| is_arabic_script(c) && c.is_alphabetic())
+            {
                 result.push(ZWNJ);
             }
         } else {
-            result.push(chars[index]);
+            match chars[index] {
+                '@' if chars.get(index + 1).is_some_and(char::is_ascii_alphabetic) => {
+                    result.push_str("اَت ")
+                }
+                '_' if index > 0 && chars[index - 1].is_ascii_alphanumeric() => {
+                    result.push_str(" آندرلاین ")
+                }
+                '/' if index > 0
+                    && !chars[index - 1].is_numeric()
+                    && chars.get(index + 1).is_some_and(|c| !c.is_numeric()) =>
+                {
+                    if !result.ends_with(' ') {
+                        result.push(' ');
+                    }
+                    result.push_str("یا");
+                    if chars[index + 1] != ' ' {
+                        result.push(' ');
+                    }
+                }
+                _ => result.push(chars[index]),
+            }
             index += 1;
         }
     }
@@ -420,6 +495,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn financial_terms_identifiers_and_paths_in_persian() {
+        for (src, expected) in [
+            ("نرخ Prime و HELOC", "نرخ پِرایم و هیلاک"),
+            ("J&F / Home Equity Loan", "جی اَند اف یا هوم اِکوئیتی لُون"),
+            ("کد XAU، Q1", "کد ایکس اِی یو، کیو وان"),
+            ("@goldmarket_llc", "اَت گُلد مارکت آندرلاین اِل اِل سی"),
+            ("tools/demo-studio", "تولز اِسلَش دِمو دَش استودیو"),
+        ] {
+            let out = persianize(src);
+            assert_eq!(out.text, expected, "{src}");
+            assert!(out.approximated.is_empty());
+            assert_eq!(persianize(&out.text).text, out.text);
+        }
+    }
+
+    #[test]
     fn spelling_rules_only() {
         let cases = [
             ("chat", "چت"),
@@ -586,8 +677,8 @@ mod tests {
         sorted.dedup();
         assert_eq!(keys.len(), sorted.len(), "word list has duplicate keys");
         assert!(
-            (250..=400).contains(&keys.len()),
-            "word list should have about 300 entries, has {}",
+            keys.len() >= 450,
+            "word list lost entries, has {}",
             keys.len()
         );
     }

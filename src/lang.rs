@@ -21,9 +21,7 @@ pub(crate) fn is_arabic_script(c: char) -> bool {
     )
 }
 
-/// Detect a chunk's language: Persian when Arabic-script letters outnumber the
-/// other alphabetic chars, else English. Pure Arabic text also routes to the
-/// Persian voice; digits, punctuation and whitespace don't vote.
+/// Route Persian-specific letters to the bilingual reader even in an English-heavy line.
 #[must_use]
 pub fn chunk_language(text: &str) -> Lang {
     let mut arabic = 0u32;
@@ -35,7 +33,9 @@ pub fn chunk_language(text: &str) -> Lang {
             other += 1;
         }
     }
-    if arabic > other {
+    // Persian-specific letters in a code-switched line would disappear in
+    // an English-only engine. Keep the bilingual Persian reader for that line.
+    if arabic > other || text.contains(['پ', 'چ', 'ژ', 'گ', 'ک', 'ی']) {
         Lang::Persian
     } else {
         Lang::English
@@ -63,6 +63,7 @@ mod tests {
 
     #[test]
     fn mostly_persian_with_english_word_routes_to_persian() {
+        assert_eq!(chunk_language("The Group (فیسبوک)"), Lang::Persian);
         assert_eq!(chunk_language("سلام دنیا Hello."), Lang::Persian);
     }
 

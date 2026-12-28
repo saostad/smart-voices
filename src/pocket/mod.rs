@@ -979,7 +979,12 @@ impl Planner {
         speech: &speech::Profile,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Chunks, EngineError> {
-        let normalized = normalize_fa::marked(text);
+        let written = if crate::persian::radio_request() {
+            Cow::Borrowed(text)
+        } else {
+            Cow::Owned(normalize_fa::reading_cues(text))
+        };
+        let normalized = normalize_fa::marked(&written);
         let sentences = split_sentences(&normalized);
         if sentences.is_empty() {
             return Err(EngineError::NoAudio(text.to_string()));
