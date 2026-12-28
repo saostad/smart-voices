@@ -1,6 +1,8 @@
 # Latin words and their usual Persian spelling: written<TAB>persian<TAB>phonemes.
 # Keys are lower-case ASCII letters, sorted, no duplicates.
 account	اکانت	?akAnt
+active	اَکتیو	?aktiv
+activity	اَکتیویتی	?aktiviti
 addition	اَدیشِن	?adiSen
 admin	ادمین	?admin
 adobe	ادوبی	?adobi
@@ -13,6 +15,7 @@ amazon	آمازون	?AmAzon
 amd	ای‌ام‌دی	?ey?emdi
 android	اندروید	?anderoyd
 api	ای‌پی‌آی	?eypi?Ay
+apk	اِی پی کِی	?eypikey
 app	اپ	?ap
 apple	اپل	?apel
 application	اپلیکیشن	?aplikeySen
@@ -24,6 +27,7 @@ bank	بَنک	bank
 banner	بنر	baner
 barcode	بارکد	bArkod
 basement	بِیس‌مِنت	beysment
+batch	بَچ	baC
 battery	باتری	bAtri
 beta	بتا	betA
 bitcoin	بیت‌کوین	bitkoyn
@@ -65,6 +69,7 @@ code	کد	kod
 coin	کوین	koyn
 com	کام	kAm
 comment	کامنت	kAment
+commit	کامیت	kAmit
 company	کمپانی	kompAni
 computer	کامپیوتر	kAmpiyuter
 conference	کنفرانس	konferAns
@@ -74,6 +79,7 @@ contract	کانترَکت	kAnterakt
 cookie	کوکی	kuki
 copilot	کوپایلوت	kopAylot
 copy	کپی	kopi
+course	کورس	kurs
 cpu	سی‌پی‌یو	sipiyu
 credit	کرِدیت	keredit
 crypto	کریپتو	keripto
@@ -116,7 +122,9 @@ excel	اکسل	?eksel
 exchange	اِکسچِینج	?eksCeynj
 export	اکسپورت	?eksport
 facebook	فیس‌بوک	feysbuk
+fallback	فال‌بَک	fAlbak
 faq	اف‌ای‌کیو	?ef?eykiyu
+fbo	اِف بی اُه	?efbi?ou
 federal	فِدِرَل	federal
 feedback	فیدبک	fidbak
 figma	فیگما	figmA
@@ -127,10 +135,16 @@ financial	فاینَنشِل	fAynanSel
 firefox	فایرفاکس	fAyerfAks
 firmware	فرم‌ور	fermver
 flash	فلش	feleS
+flight	فلایت	felAyt
 floor	فلور	felur
 flutter	فلاتر	felAter
 folder	فولدر	folder
 font	فونت	font
+fps	فریم در ثانیه	fereymdarsAniye
+frag	فْرَگ	ferag
+frame	فریم	fereym
+framerate	فریم رِیت	fereymreyt
+frames	فریمز	fereymz
 framework	فریم‌ورک	fereymvork
 fred	فْرِد	fered
 function	فانکشن	fAnkSen
@@ -148,7 +162,7 @@ gold	گُلد	gold
 google	گوگل	gugel
 gps	جی‌پی‌اس	jipi?es
 gpt	جی‌پی‌تی	jipiti
-gpu	جی‌پی‌یو	jipiyu
+gpu	جی پی یو	jipiyu
 graphic	گرافیک	gerAfik
 grok	گراک	gerAk
 group	گروپ	gerup
@@ -170,6 +184,8 @@ html	اچ‌تی‌ام‌ال	?eCti?em?el
 http	اچ‌تی‌تی‌پی	?eCtitipi
 https	اچ‌تی‌تی‌پی‌اس	?eCtitipi?es
 huawei	هواوی	hu?Avi
+hud	اِچ یو دی	?eCyudi
+hz	هِرتْز	hertz
 ibm	آی‌بی‌ام	?Aybi?em
 icon	آیکون	?Aykon
 id	آی‌دی	?Aydi
@@ -190,15 +206,19 @@ iphone	آیفون	?Ayfon
 it	آی‌تی	?Ayti
 java	جاوا	jAvA
 javascript	جاوااسکریپت	jAvA?eskeript
+jet	جِت	jet
 jetbrains	جت‌برینز	jetbereynz
+jetstream	جت استریم	jet?esterim
 jewelry	جولری	juleri
 jf	جِی اِف	jey?ef
 json	جیسون	jeyson
 keyboard	کیبورد	kibord
 kg	کیلوگرم	kilugeram
+kids	کیدز	kidz
 kitco	کیتکو	kitko
 km	کیلومتر	kilometr
 kotlin	کاتلین	kAtlin
+kt	کِی تی	keyti
 kubernetes	کوبرنتیز	kubernetiz
 land	لَند	land
 laptop	لپ‌تاپ	laptAp
@@ -211,6 +231,9 @@ like	لایک	lAyk
 line	لاین	lAyn
 link	لینک	link
 linkedin	لینکدین	linkdin
+lint	لینت	lint
+lintdebug	لینت دیباگ	lintdibAg
+lintvitalrelease	لینت وایتِل ریلیس	lintvAytelrilis
 linux	لینوکس	linuks
 live	لایو	lAyv
 llc	اِل اِل سی	?el?elsi
@@ -218,11 +241,15 @@ llm	ال‌ال‌ام	?el?el?em
 loading	لودینگ	loding
 loan	لُون	lun
 loans	لُونز	lunz
+log	لاگ	lAg
+logcat	لاگ کَت	lAgkat
 login	لاگین	lAgin
 logo	لوگو	logo
 mac	مک	mak
 macbook	مک‌بوک	makbuk
 macos	مک‌او‌اس	mak?o?es
+main	مِین	meyn
+mainactivity	مِین اَکتیویتی	meyn?aktiviti
 manager	منیجر	manijer
 market	مارکت	mArket
 marketing	مارکتینگ	mArketing
@@ -247,6 +274,7 @@ modem	مودم	modem
 money	مانی	mAni
 monitor	مانیتور	mAnitor
 mortgage	مورگِج	murgej
+motion	موشِن	moSen
 mouse	ماوس	mAvs
 mozilla	موزیلا	mozilA
 nasa	ناسا	nAsA
@@ -281,6 +309,7 @@ payment	پِیمِنت	peyment
 paypal	پی‌پال	peypAl
 pc	پی‌سی	pisi
 pdf	پی‌دی‌اف	pidi?ef
+perfetto	پِرفِتّو	perfeto
 performance	پرفورمنس	performAns
 permit	پِرمیت	permit
 phone	فون	fon
@@ -325,18 +354,25 @@ rates	رِیتس	reyts
 react	ری‌اکت	ri?akt
 reaction	ری‌اکشن	ri?akSen
 real	ریِل	riel
+rect	رِکت	rekt
 reddit	ردیت	redit
+release	ریلیس	rilis
 remodel	ری‌مادِل	rimAdel
 remodeling	ری‌مادِلینگ	rimAdeling
 remote	ریموت	rimot
+render	رِندِر	render
+renderbatch	رندر بَچ	renderbaC
+renderer	رندرِر	renderer
 rent	رِنت	rent
 report	ریپورت	riport
 reserve	ریزِرو	rizerv
+resolution	رِزولوشِن	rezoluSen
 retail	ریتیل	riteyl
 return	ریتِرن	ritern
 roi	آر اُو آی	?Ar?ou?Ay
 router	روتر	ruter
 ruby	روبی	rubi
+rush	راش	rAS
 rust	راست	
 safari	سافاری	sAfAri
 sale	سِیل	seyl
@@ -356,6 +392,8 @@ service	سرویس	servis
 services	سِرویسِز	servisez
 session	سشن	seSen
 settings	ستینگ	seting
+sha	اِس اِچ اِی	?es?eC?ey
+shader	شِیدِر	Seyder
 share	شئر	Ser
 shop	شاپ	SAp
 shopify	شاپیفای	SApifAy
@@ -373,6 +411,7 @@ software	سافت‌ور	sAftver
 sony	سونی	soni
 spam	اسپم	?espam
 speaker	اسپیکر	?espiker
+speed	اِسپید	?espid
 spot	اِسپات	?espAt
 spotify	اسپاتیفای	?espAtifAy
 sql	اس‌کیو‌ال	?eskiyu?el
@@ -385,11 +424,13 @@ stock	اِستاک	?estAk
 storage	استوریج	?estorij
 store	استور	?estor
 story	استوری	?estori
+stream	اِستریم	?esterim
 streaming	استریمینگ	?esteriming
 stripe	استرایپ	?esterAyp
 studio	استودیو	?estudiyo
 style	استایل	?estAyl
 subscribe	سابسکرایب	sAbeskerAyb
+sums	سامز	sAmz
 support	ساپورت	sAport
 surface	سرفیس	serfis
 swift	سوئیفت	su?ift
@@ -416,9 +457,12 @@ toshiba	توشیبا	toSibA
 toyota	تویوتا	toyotA
 trade	ترید	tereyd
 traffic	ترافیک	terAfik
+trail	ترِیل	tereyl
+trailflight	ترِیل فلایت	tereylfelAyt
+trailrenderer	ترِیل رندرِر	tereylrenderer
 trend	ترند	terend
 trends	ترِندز	terendz
-tv	تی‌وی	tivi
+tv	تی وی	tivi
 twitch	توییچ	tu?iC
 twitter	توییتر	tu?iter
 typescript	تایپ‌اسکریپت	tAyp?eskeript
@@ -434,15 +478,20 @@ upload	آپلود	?Aplod
 url	یو‌آر‌ال	yu?Ar?el
 usb	یو‌اس‌بی	yu?esbi
 user	یوزر	yuzer
+uv	یو وی	yuvi
+uvrect	یو وی رِکت	yuvirekt
 ux	یو‌ایکس	yu?eks
 vaataa	واتا	vAtA
 value	وَلیو	valyu
+version	وِرژِن	ver;en
+versioncode	وِرژِن کد	ver;enkod
 viber	وایبر	vAyber
 video	ویدیو	vidiyo
 vimeo	ویمیو	vimiyo
 virtual	ویرچوال	virCu?Al
 visa	ویزا	vizA
 visual	ویژوال	vi;u?Al
+vital	وایتِل	vAytel
 volkswagen	فولکس‌واگن	folkesvAgen
 vpn	وی‌پی‌ان	vipi?en
 vs	وی‌اس	vi?es
@@ -460,6 +509,7 @@ wikipedia	ویکی‌پدیا	vikipediyA
 windows	ویندوز	vindoz
 word	ورد	
 wordpress	وردپرس	vordperes
+workflow	وُرک‌فلو	vorkfelo
 workspace	ورک‌اسپیس	vork?espeys
 www	دابلیو‌دابلیو‌دابلیو	dAbelyudAbelyudAbelyu
 xag	ایکس اِی جی	?iks?eyji
@@ -467,5 +517,6 @@ xau	ایکس اِی یو	?iks?eyyu
 xiaomi	شیائومی	SiyA?omi
 xpt	ایکس پی تی	?ikspiti
 year	ییر	yir
+yolo	یولو	yolo
 youtube	یوتیوب	yutiyub
 zoom	زوم	zum

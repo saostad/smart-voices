@@ -396,6 +396,103 @@ fn decimal_percent(text: &str) -> std::borrow::Cow<'_, str> {
     })
 }
 
+// The point already carries the fractional meaning in a sequence of
+// measurements. Preserve precision, including a zero after the point.
+fn measurements(text: &str) -> String {
+    use regex::{Captures, Regex};
+    use std::sync::LazyLock;
+    static DECIMAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"([0-9۰-۹٠-٩]+(?:[٬,][0-9۰-۹٠-٩]{3})*)[.٫]([0-9۰-۹٠-٩]+)").unwrap()
+    });
+    static NINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[9۹٩]\b").unwrap());
+    let text = DECIMAL.replace_all(text, |m: &Captures<'_>| {
+        let say = |s: &str| {
+            let digits: String = s
+                .chars()
+                .map(fold_digit)
+                .filter(char::is_ascii_digit)
+                .collect();
+            numbers_to_words(&digits)
+                .split_whitespace()
+                .map(|word| if word == "نه" { "نُهْ" } else { word })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        format!("{} مُمَیِّز {}", say(&m[1]), say(&m[2]))
+    });
+    NINE.replace_all(&text, |m: &Captures<'_>| {
+        let span = m.get(0).unwrap();
+        let after = &text[span.end()..];
+        let before = &text[..span.start()];
+        if after.starts_with(" خط تیره ")
+            || before.ends_with("خط تیره ")
+            || after.starts_with(" ردیف")
+            || after.starts_with(" هرتز")
+            || after.starts_with(" فریم")
+            || after.starts_with(" نفره")
+            || (before.trim_end().ends_with(char::is_numeric)
+                && after.trim_start().starts_with(char::is_numeric))
+        {
+            "نُه".to_owned()
+        } else {
+            m[0].to_owned()
+        }
+    })
+    .into_owned()
+}
+
+fn technical_readings(text: &str) -> String {
+    use regex::{Captures, Regex};
+    use std::sync::LazyLock;
+    static TERMS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(هرتز|فریم‌ریت|ورک‌فلو|شیدر|رندر|کامیت|لنت|نرخ|ساعت|نتایج|وضعیت|سرعت|تقسیم|ردیابی|سایر|قفل|رفع|افت)\b").unwrap()
+    });
+    let text = text
+        .replace("فریم در ثانیه", "فِرِیم در ثانیه")
+        .replace("افکت‌های", "اِفِکت‌های")
+        .replace("تست‌ها و لنت:", "تِست‌ها و لینْت،")
+        .replace("در کل تست ", "در کل تست، ")
+        .replace(" ماند و هنگام ", " ماند. و هنگام ")
+        .replace(" بسته شد تا ", " بسته شد، تا ")
+        .replace("پِرفِتّو،", "پِرفِتّو.");
+    let text = if text.contains(" نقطه ") && text.contains("شماره ") {
+        text.replace(" شد و نسخه", " شد. و نسخه")
+    } else {
+        text
+    };
+    TERMS
+        .replace_all(&text, |m: &Captures<'_>| {
+            let tail = &text[m.get(0).unwrap().end()..];
+            let next = tail
+                .strip_prefix(' ')
+                .and_then(|t| t.split_whitespace().next())
+                .unwrap_or_default();
+            match (&m[1], next) {
+                ("هرتز", _) => "هِرتْز",
+                ("فریم‌ریت", _) => "فریم رِیت",
+                ("ورک‌فلو", _) => "وُرک‌فلو",
+                ("شیدر", _) => "شِیدِر",
+                ("رندر", "اضافی") => "رندرِ",
+                ("کامیت", _) if next.starts_with(char::is_numeric) => "کامیت،",
+                ("لنت", _) if text.contains("لینت") => "لینْت",
+                ("نرخ", "فریم" | "نمایشگر") => "نرخِ",
+                ("ساعت", "وسط") => "ساعتِ",
+                ("سرعت", "پرواز" | "دویدن") => "سرعتِ",
+                ("نتایج", "اندازه‌گیری" | "تست") => "نتایجِ",
+                ("وضعیت", "نهایی" | "حرارتی") => "وَضعیّتِ",
+                ("تقسیم", "صفحه" | "صفحهٔ") => "تقسیمِ",
+                ("ردیابی", "بدن") => "رَدیابیِ",
+                ("سایر", "شاخص‌های") => "سایرِ",
+                ("قفل", _) if next.starts_with(char::is_numeric) => "قُفْلِ",
+                ("رفع", "شد" | "شده") => "رَفْع",
+                ("افت", "کرد" | "داشت") => "اُفت",
+                _ => &m[0],
+            }
+            .to_owned()
+        })
+        .into_owned()
+}
+
 /// Parentheses are spoken as clause boundaries. Keep what is inside, including
 /// nested asides. A closing bracket after a question must not start a new take.
 pub(crate) fn reading_cues(text: &str) -> String {
@@ -407,6 +504,8 @@ pub(crate) fn reading_cues(text: &str) -> String {
     static AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([؛:؟?!.])\s*[,،]").unwrap());
     static ADD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)\+\s+").unwrap());
     let text = decimal_percent(text);
+    let text = measurements(&text);
+    let text = technical_readings(&text);
     let text = heading(&text);
     let text = noun_links(&text);
     if !text.contains(['(', ')', '[', ']', '（', '）', '+', '»']) {
@@ -570,6 +669,23 @@ fn fold(text: &str, keep_marks: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measurements_keep_precision_and_explicit_vowels() {
+        for (src, expected) in [
+            ("۵۹٫۴ تا ۶۰٫۰", "پنجاه و نُهْ مُمَیِّز چهار تا شصت مُمَیِّز صفر"),
+            ("0.05 فریم در ثانیه", "صفر مُمَیِّز صفر پنج فِرِیم در ثانیه"),
+            ("۹ خط تیره ۲", "نُه خط تیره ۲"),
+            ("۶۰ هرتز", "۶۰ هِرتْز"),
+            ("هرتز و هِرتز", "هِرتْز و هِرتز"),
+            ("تست‌ها و لنت: همه", "تِست‌ها و لینْت، همه"),
+            ("۱۰ فریم در ثانیه", "۱۰ فِرِیم در ثانیه"),
+            ("نه، این لنت نو است.", "نه، این لنت نو است."),
+        ] {
+            assert_eq!(reading_cues(src), expected);
+            assert_eq!(reading_cues(expected), expected);
+        }
+    }
 
     #[test]
     fn brackets_keep_the_text_and_percentage() {

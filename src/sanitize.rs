@@ -835,18 +835,28 @@ fn table_segments(
             if rows.len() > options.max_table_rows_to_read {
                 return vec![table_summary(headers, rows.len(), columns, options)];
             }
+            let cleaned_headers = header_fragments(headers, options);
+            let persian = chunk_language(&headers.join(" ")) == Lang::Persian;
             let mut result = vec![SpeechSegment {
-                text: table_intro(rows.len()),
+                text: if persian {
+                    persian_table_intro(&cleaned_headers, rows.len())
+                } else {
+                    table_intro(rows.len())
+                },
                 pause: SpeechPause::Medium,
             }];
-            let cleaned_headers = header_fragments(headers, options);
             let all_headers_empty = cleaned_headers.iter().all(Option::is_none);
             for row in rows {
                 let cells: Vec<Option<String>> = row
                     .iter()
                     .map(|cell| clean_fragment(cell, options))
                     .collect();
-                if let Some(text) = table_row_text(&cells, &cleaned_headers, all_headers_empty) {
+                let spoken = if persian {
+                    persian_row(&cells, &cleaned_headers)
+                } else {
+                    table_row_text(&cells, &cleaned_headers, all_headers_empty)
+                };
+                if let Some(text) = spoken {
                     result.push(SpeechSegment {
                         text,
                         pause: SpeechPause::Medium,
@@ -866,6 +876,52 @@ fn header_fragments(headers: &[String], options: &SanitizerOptions) -> Vec<Optio
             _ => None,
         })
         .collect()
+}
+
+fn persian_table_intro(headers: &[Option<String>], rows: usize) -> String {
+    let labels = headers
+        .iter()
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("، ");
+    format!("این جدول {rows} ردیف دارد. {labels}.")
+}
+
+// Read the header once. Preserve column positions for sparse tables and
+// repeat the subject for bare status values like "on" or "off".
+fn persian_row(cells: &[Option<String>], headers: &[Option<String>]) -> Option<String> {
+    let parts: Vec<_> = cells
+        .iter()
+        .enumerate()
+        .filter_map(|(i, cell)| {
+            let content = cell.as_deref()?.trim();
+            if content.is_empty() {
+                return None;
+            }
+            let label = headers.get(i).and_then(Option::as_deref).unwrap_or("");
+            let status = matches!(
+                content.split_whitespace().next(),
+                Some("روشن" | "خاموش" | "فعال" | "غیرفعال")
+            );
+            if !label.is_empty() && (status || cells.iter().any(Option::is_none)) {
+                let name = if status && label.starts_with("دوربین و ") {
+                    "دوربین"
+                } else {
+                    label
+                };
+                Some(format!("{name} {content}"))
+            } else {
+                Some(content.to_owned())
+            }
+        })
+        .collect();
+    // Attach device state before the chunker can split off the unit.
+    let row = parts
+        .join("، ")
+        .replace("هرتز، دوربین ", "هرتز با دوربین ")
+        .replace("صفحهٔ گوشی، دوربین ", "صفحهٔ گوشی با دوربین ");
+    (!row.is_empty()).then(|| with_terminal_punctuation(&row))
 }
 
 fn table_intro(row_count: usize) -> String {
@@ -892,6 +948,12 @@ fn table_summary(
     } else {
         format!("{columns} columns")
     };
+    if chunk_language(&headers.join(" ")) == Lang::Persian {
+        return SpeechSegment {
+            text: persian_table_intro(&header_fragments(headers, options), row_count),
+            pause: SpeechPause::Medium,
+        };
+    }
     let mut text = format!("A table with {row_word} and {col_word}");
     let names: Vec<String> = header_fragments(headers, options)
         .into_iter()
@@ -1938,6 +2000,28 @@ mod tests {
             ..SanitizerOptions::default()
         };
         assert_eq!(sanitize("```\ncode\n```", &options), []);
+    }
+
+    #[test]
+    fn persian_table_announces_headers_once_and_names_the_status() {
+        let rows = table_segments(
+            &["نام".into(), "دوربین و حسگر".into(), "سرعت".into()],
+            &[vec!["پرواز".into(), "روشن".into(), "۵۰ fps".into()]],
+            3,
+            &SanitizerOptions::default(),
+        );
+        assert_eq!(
+            rows[0].text,
+            "این جدول 1 ردیف دارد. نام، دوربین و حسگر، سرعت."
+        );
+        assert_eq!(rows[1].text, "پرواز، دوربین روشن، ۵۰ fps.");
+        assert_eq!(
+            persian_row(
+                &[Some("۶۰ هرتز".into()), Some("خاموش".into())],
+                &[Some("نمایشگر".into()), Some("دوربین".into())]
+            ),
+            Some("۶۰ هرتز با دوربین خاموش.".into())
+        );
     }
 
     #[test]

@@ -297,11 +297,105 @@ fn try_decimal(chars: &[char], start: usize) -> Option<(String, usize)> {
     ))
 }
 
+// Protect version dots, identifiers and stage codes before ordinary date,
+// fraction and range handling. Keep this in sync with Readly's FaText.
+fn technical_tokens(text: &str) -> String {
+    use regex::{Captures, Regex};
+    use std::sync::LazyLock;
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"\b(?:[vV][0-9۰-۹٠-٩]+(?:\.[0-9۰-۹٠-٩]+)+|[0-9۰-۹٠-٩]+(?:\.[0-9۰-۹٠-٩]+){2,})\b",
+        )
+        .unwrap()
+    });
+    static HASH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(کامیت|commit|هش)\s+([0-9a-f]+)\b").unwrap());
+    static ISSUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"#([0-9۰-۹٠-٩]+)\b").unwrap());
+    static STAGE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(نفره|مرحله|سطح|سناریو|کد)\s*\(([0-9۰-۹٠-٩]+)-([0-9۰-۹٠-٩]+)\)([،,]?)")
+            .unwrap()
+    });
+    static DECIMAL_RANGE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"([0-9۰-۹٠-٩]+[.٫][0-9۰-۹٠-٩]+)\s*[-–—]\s*([0-9۰-۹٠-٩]+[.٫][0-9۰-۹٠-٩]+)")
+            .unwrap()
+    });
+    static PAIR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"([0-9۰-۹٠-٩]+[.٫][0-9۰-۹٠-٩]+)\s*/\s*([0-9۰-۹٠-٩]+[.٫][0-9۰-۹٠-٩]+)").unwrap()
+    });
+    let spell = |id: &str| {
+        id.chars()
+            .map(|c| match c.to_ascii_lowercase() {
+                'a' => "اِی".into(),
+                'b' => "بی".into(),
+                'c' => "سی".into(),
+                'd' => "دی".into(),
+                'e' => "ای".into(),
+                'f' => "اِف".into(),
+                _ => crate::pocket::normalize_fa::fold_digit(c).to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let versions = VERSION.replace_all(text, |m: &Captures<'_>| {
+        let mut previous = text[..m.get(0).unwrap().start()].split_whitespace().rev();
+        let mut prefix = previous.next();
+        if prefix == Some("رسمی") {
+            prefix = previous.next();
+        }
+        let label = prefix.unwrap_or_default().trim_start_matches(['(', '«']);
+        let name = if m[0].starts_with(['v', 'V'])
+            && !matches!(label, "نسخه" | "نسخهٔ" | "نسخه‌ی" | "ورژن")
+        {
+            "وی "
+        } else {
+            ""
+        };
+        let value = m[0]
+            .trim_start_matches(['v', 'V'])
+            .split('.')
+            .map(|n| {
+                let digits: String = n
+                    .chars()
+                    .map(crate::pocket::normalize_fa::fold_digit)
+                    .collect();
+                if digits.len() > 1 && digits.starts_with('0') {
+                    spell(&digits)
+                } else {
+                    digits
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" نقطه ");
+        format!("{name}{value}")
+    });
+    let ids = HASH.replace_all(&versions, |m: &Captures<'_>| {
+        format!("{} {}", &m[1], spell(&m[2]))
+    });
+    let ids = ISSUE.replace_all(&ids, |m: &Captures<'_>| format!("شماره {}", spell(&m[1])));
+    let stages = STAGE.replace_all(&ids, |m: &Captures<'_>| {
+        let code = |i: usize| {
+            m[i].chars()
+                .map(crate::pocket::normalize_fa::fold_digit)
+                .collect::<String>()
+        };
+        // Finish the scenario label before a new table column, including
+        // when streaming already cut the input at that comma.
+        if &m[1] == "نفره" && !m[4].is_empty() {
+            format!("نفره با کد {} خط تیره {}.", code(2), code(3))
+        } else {
+            format!("{} ({} خط تیره {}){}", &m[1], code(2), code(3), &m[4])
+        }
+    });
+    let ranges = DECIMAL_RANGE.replace_all(&stages, "$1 تا $2");
+    PAIR.replace_all(&ranges, "$1 و $2").into_owned()
+}
+
 /// Expand dates, times, ranges, signs, Persian decimals, currency,
 /// symbols and abbreviations in Persian text. Text that matches no rule
 /// is returned unchanged.
 #[must_use]
 pub fn expand(text: &str) -> String {
+    let text = technical_tokens(text);
     let chars: Vec<char> = text.chars().collect();
     let mut result = String::with_capacity(text.len());
     let mut symbol_changed = false;
@@ -466,6 +560,27 @@ pub fn expand(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn technical_notation_is_not_a_quantity() {
+        for (raw, spoken) in [
+            ("۳٫۰۵–۴٫۲", "۳٫۰۵ تا ۴٫۲"),
+            ("نسخهٔ v0.1.126", "نسخهٔ 0 نقطه 1 نقطه 126"),
+            ("v2.10.03", "وی 2 نقطه 10 نقطه 0 3"),
+            ("build-v1.2.3.apk", "build-وی 1 نقطه 2 نقطه 3 دات apk"),
+            ("۴ نفره (۹-۳)، نمایشگر", "۴ نفره با کد 9 خط تیره 3. نمایشگر"),
+            ("مرحله (۹-۲)، بعد", "مرحله (9 خط تیره 2)، بعد"),
+            ("مرحله (۹-۲)", "مرحله (9 خط تیره 2)"),
+            ("از ۲ تا ۵ (۳-۴ روز)", "از ۲ تا ۵ (3 تا 4 روز)"),
+            ("نسخه ۲.۴.۹", "نسخه 2 نقطه 4 نقطه 9"),
+            ("کامیت 0df679b", "کامیت 0 دی اِف 6 7 9 بی"),
+            ("PR #5327", "PR شماره 5 3 2 7"),
+            ("نسخهٔ ۲٫۵", "نسخهٔ ۲٫۵"),
+            ("۵۹٫۶ / ۵۹٫۵ fps", "۵۹٫۶ و ۵۹٫۵ fps"),
+        ] {
+            assert_eq!(expand(raw), spoken, "{raw}");
+        }
+    }
 
     #[test]
     fn dates_and_times() {
