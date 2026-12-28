@@ -70,7 +70,22 @@ pub fn spoken_text(
     options: NormalizeOptions,
 ) -> String {
     match language {
-        Lang::English => normalize(&pronunciations.apply(chunk_text), options),
+        Lang::English => {
+            // A mixed document may number an English heading in Persian.
+            // Fold only the spoken form, after any user replacements. The
+            // English phonemizer cannot read a standalone Arabic-script digit.
+            let english: String = pronunciations
+                .apply(chunk_text)
+                .chars()
+                .map(|c| match c {
+                    '٪' => '%',
+                    '٫' => '.',
+                    '٬' => ',',
+                    _ => crate::pocket::normalize_fa::fold_digit(c),
+                })
+                .collect();
+            normalize(&english, options)
+        }
         Lang::Persian => {
             let result = persianize(&expand(&pronunciations.apply_persian(chunk_text)));
             report_persian_reading(&result, &crate::notification::show);
@@ -83,6 +98,30 @@ pub fn spoken_text(
 mod tests {
     use super::*;
     use crate::sanitize::{BareUrls, CodeBlocks, Tables};
+
+    #[test]
+    fn english_headings_accept_both_persian_and_arabic_digits() {
+        let rules = Pronunciations::with_defaults();
+        for options in [
+            NormalizeOptions::default(),
+            NormalizeOptions {
+                normalize_text: false,
+                ..Default::default()
+            },
+        ] {
+            for (src, ascii) in [
+                ("۱. Gold Buyers", "1. Gold Buyers"),
+                ("٢. Market Update", "2. Market Update"),
+                ("Mortgage Rate ۷٫۲۱٪", "Mortgage Rate 7.21%"),
+            ] {
+                assert_eq!(crate::lang::chunk_language(src), Lang::English);
+                assert_eq!(
+                    spoken_text(src, Lang::English, &rules, options),
+                    spoken_text(ascii, Lang::English, &rules, options)
+                );
+            }
+        }
+    }
 
     #[test]
     fn prepare_keeps_display_text() {
