@@ -6,35 +6,7 @@
 //! A pattern only matches when it is not glued to another digit on either
 //! side. Text that matches no rule is returned unchanged.
 
-const JALALI_MONTHS: [&str; 12] = [
-    "فروردین",
-    "اردیبهشت",
-    "خرداد",
-    "تیر",
-    "مرداد",
-    "شهریور",
-    "مهر",
-    "آبان",
-    "آذر",
-    "دی",
-    "بهمن",
-    "اسفند",
-];
-
-const GREGORIAN_MONTHS: [&str; 12] = [
-    "ژانویه",
-    "فوریه",
-    "مارس",
-    "آوریل",
-    "مه",
-    "ژوئن",
-    "ژوئیه",
-    "اوت",
-    "سپتامبر",
-    "اکتبر",
-    "نوامبر",
-    "دسامبر",
-];
+use crate::pocket::normalize_fa::{GREGORIAN_MONTHS, JALALI_MONTHS};
 
 fn digit_value(c: char) -> Option<u32> {
     match c {

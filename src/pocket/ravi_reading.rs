@@ -1,10 +1,90 @@
 //! Pokka Ravi's written readings and pre-playback voice check, shared by both readers.
 use crate::pocket::{
-    normalize_fa::{fold_digit, numbers_to_words},
+    normalize_fa::{
+        GREGORIAN_MONTHS, JALALI_MONTHS, fold_digit, number_to_words, numbers_to_words,
+    },
     settings::PocketSettings,
 };
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
+
+// Match calendar days before expanding arbitrary digit runs. Otherwise the
+// last word of a year or a larger number can look like a day on its own.
+fn calendar_dates(raw: &str) -> std::borrow::Cow<'_, str> {
+    static DATE: LazyLock<Regex> = LazyLock::new(|| {
+        let months = JALALI_MONTHS
+            .iter()
+            .chain(&GREGORIAN_MONTHS)
+            .copied()
+            .collect::<Vec<_>>()
+            .join("|");
+        let days = (1..=31)
+            .map(|n| number_to_words(n).replace(' ', r"\s+"))
+            .collect::<Vec<_>>()
+            .join("|");
+        Regex::new(&format!(
+            r"\b(?:(0?[1-9]|[12][0-9]|3[01])[\s‌]*|((?:{days})(?:‌?ام|م)?|اول|دوم|سوم|بیست\s+و\s+سوم|هَفت|نُه|دَه)[\s‌]+)({months}|دي|دِی|جولای|آگوست|اردی‌بهشت)((?:‌?ماه)?ِ?)\b"
+        )).expect("valid calendar day and month")
+    });
+    DATE.replace_all(raw, |m: &Captures<'_>| {
+        let found = m.get(0).unwrap();
+        let before = &raw[..found.start()];
+        let after = &raw[found.end()..];
+        let next = after.split_whitespace().next().unwrap_or_default();
+        // A decimal fraction, a count of shots or a count of stamps isn't a date.
+        if before
+            .strip_suffix(['.', '٫', ':', '/'])
+            .is_some_and(|s| s.ends_with(|c: char| c.is_ascii_digit()))
+            || (&m[3] == "تیر"
+                && matches!(next, "شلیک" | "خورد" | "هوایی" | "جنگی" | "مشقی" | "پرتاب"))
+            || (&m[3] == "مهر" && matches!(next, "زد" | "زدند" | "رسمی" | "لاستیکی"))
+        {
+            return found.as_str().to_owned();
+        }
+        let day = if let Some(d) = m.get(1) {
+            number_to_words(d.as_str().parse().expect("one or two ASCII digits"))
+        } else {
+            m[2].split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let unit = day.rsplit(' ').next().expect("matched day");
+        let tens = &day[..day.len() - unit.len()];
+        let linked = match unit {
+            "دو" | "سه" => format!("{unit}‌ی"),
+            "هفت" => "هَفتِ".into(),
+            "نه" => "نُهِ".into(),
+            "ده" => "دَهِ".into(),
+            _ => format!("{unit}ِ"),
+        };
+        let month = match &m[3] {
+            "دي" => "دی",
+            name => name,
+        };
+        let suffix = &m[4];
+        format!("{tens}{linked} {month}{suffix}")
+    })
+}
+
+fn ports(text: &str) -> std::borrow::Cow<'_, str> {
+    static PORTS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\bبنادر(ِ|‌?(?:مان|تان|شان|ها(?:ی)?))?\b").expect("valid port inflections")
+    });
+    PORTS.replace_all(text, |m: &Captures<'_>| {
+        let tail = &text[m.get(0).unwrap().end()..];
+        let suffix = match m.get(1) {
+            Some(s) => s.as_str(),
+            None if tail.starts_with(char::is_whitespace)
+                && matches!(
+                    tail.split_whitespace().next(),
+                    Some("این" | "آن" | "کشور" | "ایران" | "شمال" | "جنوب" | "شرق" | "غرب")
+                ) =>
+            {
+                "ِ"
+            }
+            None => "",
+        };
+        format!("بَنادِر{suffix}")
+    })
+}
 
 // Keep spelling, punctuation and explicit short vowels. The phone and desktop
 // may deliver the two sides of a full stop in separate synthesis requests.
@@ -30,6 +110,7 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
     static ROAD: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\b(از جاده‌های آب[‌ ]?گرفته،? عبور نکنید)(?:\.|$)").unwrap());
     let raw: String = input.chars().map(fold_digit).collect();
+    let raw = calendar_dates(&raw);
     let mut text = if raw.contains(|c: char| c.is_ascii_digit()) {
         let t = HM.replace_all(&raw, |m: &Captures<'_>| {
             let h = m[2].trim_start_matches('0');
@@ -50,8 +131,9 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
         END.replace_all(&words, "$1").into_owned()
     } else {
-        raw
+        raw.into_owned()
     };
+    text = ports(&text).into_owned();
     text = CLOCK
         .replace_all(&text, |m: &Captures<'_>| {
             let hour = match &m[1] {
@@ -170,6 +252,77 @@ pub(super) fn pitch_outlier(pcm: &[f32], rate: usize, s: &PocketSettings) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn news_readings_keep_the_vowel_and_link_the_day_to_the_month() {
+        for (plain, expected) in [
+            ("ایران بنادر این کشور را", "ایران بَنادِرِ این کشور را"),
+            ("«بنادر» و بنادرِ جنوب", "«بَنادِر» و بَنادِرِ جنوب"),
+            ("از بنادرمان و بنادرشان", "از بَنادِرمان و بَنادِرشان"),
+            ("دوشنبه، ۷ دی، قیمت نفت", "دوشنبه، هَفتِ دی، قیمت نفت"),
+            ("از ٠٧ دی‌ماه تا ۲۷ بهمن", "از هَفتِ دی‌ماه تا بیست و هَفتِ بهمن"),
+            ("۲ فروردین و 3 آبان", "دو‌ی فروردین و سه‌ی آبان"),
+            ("روز ۹ آذر و ۱۰ مهر", "روز نُهِ آذر و دَهِ مهر"),
+            ("بیست و سه شهریور", "بیست و سه‌ی شهریور"),
+            ("سی و یک مرداد", "سی و یکِ مرداد"),
+            ("هفتم دی ماه", "هفتمِ دی ماه"),
+            ("23 ژانویه و ۵ اکتبر", "بیست و سه‌ی ژانویه و پنجِ اکتبر"),
+            ("روز ۷\nدي", "روز هَفتِ دی"),
+            ("۷دی و ۲۳آبان", "هَفتِ دی و بیست و سه‌ی آبان"),
+            ("۷ دیروز، ۷ دیوار", "هفت دیروز، هفت دیوار"),
+            ("هفت، دی و سه تیر شلیک شد", "هفت، دی و سه تیر شلیک شد"),
+            (
+                "نه، من نرفتم. بِنادر و بنادری",
+                "نه، من نرفتم. بِنادر و بنادری",
+            ),
+            ("هفتِ دِی و بَنادِرِ ایران", "هفتِ دِی و بَنادِرِ ایران"),
+            ("۷ دِی", "هَفتِ دِی"),
+        ] {
+            for mini in [true, false] {
+                assert_eq!(prepare(plain, mini), expected, "{plain}");
+                assert_eq!(prepare(expected, mini), expected, "{expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn calendar_readings_cover_both_calendars_and_exclude_non_dates() {
+        for month in JALALI_MONTHS.iter().chain(&GREGORIAN_MONTHS) {
+            for day in 1..=31 {
+                let numeral = format!("{day} {month}");
+                let words = format!("{} {month}", number_to_words(day));
+                let linked = calendar_dates(&numeral);
+                assert_eq!(linked, calendar_dates(&words), "{numeral}");
+                assert!(
+                    linked.ends_with(&format!("ِ {month}"))
+                        || linked.ends_with(&format!("‌ی {month}")),
+                    "{linked}"
+                );
+                assert_eq!(calendar_dates(&linked), linked);
+            }
+        }
+        for text in [
+            "۰ دی",
+            "32 دی",
+            "107 دی",
+            "1.7 دی",
+            "15:07 دی",
+            "سه مهر رسمی",
+            "۷، دی",
+            "هفتِ دی",
+            "سه تیر شلیک شد",
+        ] {
+            let folded: String = text.chars().map(fold_digit).collect();
+            assert_eq!(calendar_dates(&folded), folded);
+        }
+        assert_eq!(calendar_dates("بیست  و سه‌ اردی‌بهشت"), "بیست و سه‌ی اردی‌بهشت");
+        assert_eq!(calendar_dates("7 دی‌ماهِ"), "هَفتِ دی‌ماهِ");
+        #[cfg(not(dorna_mobile))]
+        assert_eq!(
+            prepare(&crate::fa_text::expand("۱۴۰۵/۱۰/۰۷"), false),
+            "هَفتِ دی هزار و چهارصد و پنج"
+        );
+    }
+
     #[test]
     fn linking_and_numbers_keep_their_meaning() {
         for (raw, marked) in [

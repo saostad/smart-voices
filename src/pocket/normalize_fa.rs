@@ -73,6 +73,36 @@ fn fold_punct(c: char) -> Option<char> {
     })
 }
 
+pub(crate) const JALALI_MONTHS: [&str; 12] = [
+    "فروردین",
+    "اردیبهشت",
+    "خرداد",
+    "تیر",
+    "مرداد",
+    "شهریور",
+    "مهر",
+    "آبان",
+    "آذر",
+    "دی",
+    "بهمن",
+    "اسفند",
+];
+
+pub(crate) const GREGORIAN_MONTHS: [&str; 12] = [
+    "ژانویه",
+    "فوریه",
+    "مارس",
+    "آوریل",
+    "مه",
+    "ژوئن",
+    "ژوئیه",
+    "اوت",
+    "سپتامبر",
+    "اکتبر",
+    "نوامبر",
+    "دسامبر",
+];
+
 const ONES: [&str; 10] = [
     "", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه",
 ];
@@ -155,7 +185,7 @@ fn under_thousand(mut n: u64) -> String {
 }
 
 /// A non-negative integer as Persian words (`1402` → `هزار و چهارصد و دو`).
-fn number_to_words(mut n: u64) -> String {
+pub(crate) fn number_to_words(mut n: u64) -> String {
     if n == 0 {
         return "صفر".to_string();
     }
