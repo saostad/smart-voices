@@ -90,7 +90,15 @@ pub fn spoken_text(
                     _ => crate::pocket::normalize_fa::fold_digit(c),
                 })
                 .collect();
-            let spoken = normalize(&english, options);
+            // The English engine can produce a stray syllable from a
+            // closing quote after a sentence stop.
+            let english = if english.ends_with("”.") || english.ends_with("\".") {
+                &english[..english.len() - 1]
+            } else {
+                &english
+            };
+            let english = english.trim_matches(['“', '”', '"']);
+            let spoken = normalize(english, options);
             if options.normalize_text {
                 english_names(&spoken)
             } else {
@@ -98,7 +106,12 @@ pub fn spoken_text(
             }
         }
         Lang::Persian => {
-            let result = persianize(&expand(&pronunciations.apply_persian(chunk_text)));
+            let mut result = persianize(&expand(&pronunciations.apply_persian(chunk_text)));
+            // In a bilingual reading a conjunction can be the very last
+            // word before a quote. Cue the pause without altering display text.
+            if result.text.ends_with(" با") || result.text.ends_with(" و") {
+                result.text.push('،');
+            }
             report_persian_reading(&result, &crate::notification::show);
             result.text
         }
@@ -149,6 +162,11 @@ mod tests {
 
     #[test]
     fn english_passages_use_speakable_punctuation() {
+        let rules = Pronunciations::with_defaults();
+        let say = |x, lang| spoken_text(x, lang, &rules, NormalizeOptions::default());
+        assert_eq!(say("شروع و با", Lang::Persian), "شروع و با،");
+        assert_eq!(say("کباب", Lang::Persian), "کباب");
+        assert_eq!(say("«Good day.»", Lang::English), "Good day.");
         let result = spoken_text(
             "«Hello» • world، now؟",
             Lang::English,
