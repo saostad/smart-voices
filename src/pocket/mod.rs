@@ -982,7 +982,7 @@ impl Planner {
         let written = if crate::persian::radio_request() {
             Cow::Borrowed(text)
         } else {
-            Cow::Owned(normalize_fa::reading_cues(text))
+            Cow::Owned(normalize_fa::pocket_reading_cues(text))
         };
         let normalized = normalize_fa::marked(&written);
         let sentences = split_sentences(&normalized);

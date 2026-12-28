@@ -398,7 +398,7 @@ fn decimal_percent(text: &str) -> std::borrow::Cow<'_, str> {
 
 // The point already carries the fractional meaning in a sequence of
 // measurements. Preserve precision, including a zero after the point.
-fn measurements(text: &str) -> String {
+fn measurements(text: &str, tenths: bool) -> String {
     use regex::{Captures, Regex};
     use std::sync::LazyLock;
     static DECIMAL: LazyLock<Regex> = LazyLock::new(|| {
@@ -406,6 +406,11 @@ fn measurements(text: &str) -> String {
     });
     static NINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[9۹٩]\b").unwrap());
     let text = DECIMAL.replace_all(text, |m: &Captures<'_>| {
+        // Pocket v2 can swallow the point or repeat the last digit.
+        // "and N tenths" retains both the value and an explicit trailing zero.
+        if tenths && m[2].chars().count() == 1 {
+            return format!("{} و {} دَهُم", &m[1], &m[2]);
+        }
         let say = |s: &str| {
             let digits: String = s
                 .chars()
@@ -500,9 +505,17 @@ fn technical_readings(text: &str) -> String {
         .into_owned()
 }
 
+pub(crate) fn pocket_reading_cues(text: &str) -> String {
+    with_reading_cues(text, true)
+}
+
+pub(crate) fn reading_cues(text: &str) -> String {
+    with_reading_cues(text, false)
+}
+
 /// Parentheses are spoken as clause boundaries. Keep what is inside, including
 /// nested asides. A closing bracket after a question must not start a new take.
-pub(crate) fn reading_cues(text: &str) -> String {
+fn with_reading_cues(text: &str, tenths: bool) -> String {
     use regex::Regex;
     use std::sync::LazyLock;
     static BRACKETS: LazyLock<Regex> =
@@ -511,7 +524,7 @@ pub(crate) fn reading_cues(text: &str) -> String {
     static AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([؛:؟?!.])\s*[,،]").unwrap());
     static ADD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)\+\s+").unwrap());
     let text = decimal_percent(text);
-    let text = measurements(&text);
+    let text = measurements(&text, tenths);
     let text = technical_readings(&text);
     let text = heading(&text);
     let text = noun_links(&text);
@@ -676,6 +689,20 @@ fn fold(text: &str, keep_marks: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pocket_reads_tenths_without_losing_fractional_digits() {
+        for (src, expected) in [
+            ("۵۲٫۹ تا ۶۰٫۰", "۵۲ و ۹ دَهُم تا ۶۰ و ۰ دَهُم"),
+            ("5.4 یا ٧٫٢", "5 و 4 دَهُم یا ٧ و ٢ دَهُم"),
+            ("۵۲٫۹۱", "پنجاه و دو مُمَیِّز نود و یک"),
+            ("۳٫۰۵٪", "سه مُمَیِّز صفر پنج دَرصَد"),
+            ("۷٫۲٪", "هفت مُمَیِّز دو دَرصَد"),
+        ] {
+            assert_eq!(pocket_reading_cues(src), expected);
+        }
+        assert_eq!(reading_cues("۵۲٫۹"), "پنجاه و دو مُمَیِّز نُهْ");
+    }
 
     #[test]
     fn measurements_keep_precision_and_explicit_vowels() {
