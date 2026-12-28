@@ -39,6 +39,9 @@ pub struct PocketSettings {
     pub ravi_voiced: usize,
     pub ravi_attempts: usize,
     pub ravi_ms_per_char: usize,
+    pub ravi_mini_temperature: f32,
+    pub ravi_mini_seed: u32,
+    pub ravi_mini_stride: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,6 +90,9 @@ impl Default for PocketSettings {
             ravi_voiced: 32,
             ravi_attempts: 3,
             ravi_ms_per_char: 215,
+            ravi_mini_temperature: 0.32,
+            ravi_mini_seed: 2177,
+            ravi_mini_stride: 1,
         }
     }
 }
@@ -107,6 +113,12 @@ impl PocketSettings {
                 "pocket.min_tokens must be between 1 and {}",
                 self.max_tokens
             ));
+        }
+        if !(0.0..=1.5).contains(&self.ravi_mini_temperature) {
+            return Err("pocket.ravi_mini_temperature must be between 0 and 1.5".into());
+        }
+        if self.ravi_mini_stride == 0 {
+            return Err("pocket.ravi_mini_stride must be positive".into());
         }
         if !self.temperature.is_finite() || !(0.0..=1.5).contains(&self.temperature) {
             return Err("pocket.temperature must be between 0 and 1.5".into());
@@ -218,6 +230,23 @@ mod tests {
         assert!(settings.validate().is_ok());
     }
 
+    #[test]
+    fn mini_sampling_is_separate_and_validated() {
+        let mut s: PocketSettings = serde_json::from_str(r#"{"temperature":0.75}"#).unwrap();
+        assert_eq!(
+            (
+                s.ravi_mini_seed,
+                s.ravi_mini_temperature,
+                s.ravi_mini_stride
+            ),
+            (2177, 0.32, 1)
+        );
+        s.ravi_mini_temperature = f32::NAN;
+        assert!(s.validate().unwrap_err().contains("ravi_mini_temperature"));
+        s.ravi_mini_temperature = 0.5;
+        s.ravi_mini_stride = 0;
+        assert!(s.validate().unwrap_err().contains("ravi_mini_stride"));
+    }
     #[test]
     fn out_of_range_values_fail_with_their_key() {
         let cases: Vec<(PocketSettings, &str)> = vec![

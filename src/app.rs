@@ -530,7 +530,9 @@ impl PersianModel {
 
     fn from_voice(voice: PersianVoice) -> Self {
         match voice {
-            PersianVoice::PokkaMana | PersianVoice::PokkaRavi => Self::Pokka,
+            PersianVoice::PokkaMana | PersianVoice::PokkaRavi | PersianVoice::PokkaRaviMini => {
+                Self::Pokka
+            }
             PersianVoice::PocketV2 | PersianVoice::PocketDariush => Self::PocketV2,
             PersianVoice::Mana
             | PersianVoice::Parisa
@@ -3481,6 +3483,7 @@ fn persian_menu_title(voice: PersianVoice) -> String {
     match voice {
         PersianVoice::PokkaMana => "Persian (Pokka · Mana)".into(),
         PersianVoice::PokkaRavi => "Persian (Pokka · Ravi)".into(),
+        PersianVoice::PokkaRaviMini => "Persian (Pokka · Ravi Mini)".into(),
         PersianVoice::Mana => "Persian (Tiny Ava v2 · Mana)".into(),
         PersianVoice::Parisa => "Persian (Tiny Ava v2 · Parisa)".into(),
         PersianVoice::AvaDariush => "Persian (Tiny Ava v2 · Dariush · Fast)".into(),

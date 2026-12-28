@@ -64,6 +64,7 @@ impl ModelId {
             Self::Persian(
                 voice @ (PersianVoice::PokkaMana
                 | PersianVoice::PokkaRavi
+                | PersianVoice::PokkaRaviMini
                 | PersianVoice::Mana
                 | PersianVoice::Parisa
                 | PersianVoice::AvaDariush
@@ -204,9 +205,19 @@ pub fn model_dir(root: &Path, model: ModelId) -> PathBuf {
 
 /// True when every required file is present in the install dir.
 pub fn is_installed(root: &Path, model: ModelId) -> bool {
-    if model == ModelId::Persian(PersianVoice::PokkaRavi) {
-        let preset = model_dir(root, model).join(crate::pokka::RAVI_FILE);
-        return is_installed(root, ModelId::Persian(PersianVoice::PokkaMana))
+    if let ModelId::Persian(voice @ (PersianVoice::PokkaRavi | PersianVoice::PokkaRaviMini)) = model
+    {
+        let preset = model_dir(root, ModelId::Persian(PersianVoice::PokkaRavi))
+            .join(crate::pokka::RAVI_FILE);
+        let weights = if voice == PersianVoice::PokkaRaviMini {
+            model_dir(root, model)
+                .join(voice.model_file())
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() == crate::pokka::mini_size())
+        } else {
+            is_installed(root, ModelId::Persian(PersianVoice::PokkaMana))
+        };
+        return weights
             && preset
                 .metadata()
                 .is_ok_and(|m| m.is_file() && m.len() == crate::pokka::RAVI_BYTES);
@@ -571,6 +582,24 @@ mod tests {
                     .unwrap();
                 assert!(!is_installed(&dir, model));
                 stub_install(&dir, ModelId::Persian(PersianVoice::PokkaMana));
+            }
+            if model == ModelId::Persian(PersianVoice::PokkaRaviMini) {
+                let weights = model_dir(&dir, model).join("model.safetensors");
+                std::fs::File::create(&weights)
+                    .unwrap()
+                    .set_len(crate::pokka::mini_size())
+                    .unwrap();
+                assert!(!is_installed(&dir, model));
+                let local = model_dir(&dir, ModelId::Persian(PersianVoice::PokkaRavi));
+                std::fs::create_dir_all(&local).unwrap();
+                let profile = std::fs::File::create(local.join(crate::pokka::RAVI_FILE)).unwrap();
+                profile.set_len(crate::pokka::RAVI_BYTES - 1).unwrap();
+                assert!(!is_installed(&dir, model));
+                profile.set_len(crate::pokka::RAVI_BYTES).unwrap();
+                assert!(!is_installed(
+                    &dir,
+                    ModelId::Persian(PersianVoice::PokkaRavi)
+                ));
             }
             assert!(is_installed(&dir, model), "model {model:?}");
             // One missing file flips it back.

@@ -16,5 +16,11 @@
     "size": 486576568,
     "sha256": "ab8ede4792d1efb9ac0d91825737ed9ae44c7ffdb93ef98463a57afc1f11b514",
     "original": "ab8ede4792d1efb9ac0d91825737ed9ae44c7ffdb93ef98463a57afc1f11b514"
+  },
+  "pokka-ravi-mini": {
+    "url": "https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-web/model.safetensors",
+    "size": 131976892,
+    "sha256": "b65389f1f7c9a39b5e8f106338a94b5dafd85c57dfc103f948d949a899d7f393",
+    "original": "b65389f1f7c9a39b5e8f106338a94b5dafd85c57dfc103f948d949a899d7f393"
   }
 }

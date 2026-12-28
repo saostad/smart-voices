@@ -1,6 +1,6 @@
 //! Native CPU inference shared by the desktop and arm64 Readly.
-//! Both speakers share the Q8 download. Mana is built in and Ravi is read
-//! from an optional local file. Neither application distributes that preset.
+//! The full voices share the Mana weights. Mini has its own inference weights
+//! and borrows the same private Ravi speaker and reading data from disk.
 #[path = "pocket/ravi_reading.rs"]
 mod ravi_reading;
 use crate::persian::ravi::Reader;
@@ -41,6 +41,66 @@ fn validate(spec: &Reading) -> Result<(), String> {
     Ok(())
 }
 
+const MINI: &str = "pokka-ravi-mini";
+const INVALID_MINI: &str = "Ravi Mini weights are missing or incompatible. Reinstall Ravi Mini.";
+
+#[derive(serde::Deserialize)]
+struct Weights {
+    size: u64,
+    original: String,
+    sha256: String,
+}
+
+fn weights(id: &str) -> &'static Weights {
+    static CATALOG: std::sync::LazyLock<HashMap<String, Weights>> =
+        std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!("../assets/persian/models.json"))
+                .expect("checked Pokka models")
+        });
+    &CATALOG[id]
+}
+fn directory(id: &str) -> String {
+    let spec = weights(id);
+    if spec.original == spec.sha256 {
+        id.to_string()
+    } else {
+        format!("{id}-{}", spec.sha256)
+    }
+}
+#[cfg(not(dorna_mobile))]
+pub(crate) fn mini_size() -> u64 {
+    weights(MINI).size
+}
+
+fn verify_mini(file: &Path) -> Result<(), String> {
+    use ring::digest::{Context, SHA256};
+    use std::io::Read;
+    let mut input = std::fs::File::open(file).map_err(|_| INVALID_MINI)?;
+    let spec = weights(MINI);
+    if input.metadata().map_err(|_| INVALID_MINI)?.len() != spec.size {
+        return Err(INVALID_MINI.into());
+    }
+    let mut hash = Context::new(&SHA256);
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let n = input.read(&mut buffer).map_err(|_| INVALID_MINI)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    let actual: String = hash
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect();
+    if actual != spec.sha256 {
+        return Err(INVALID_MINI.into());
+    }
+    Ok(())
+}
+
 fn shared_dir(file: &Path) -> Result<std::path::PathBuf, String> {
     let dir = file.parent().ok_or("Choose the Pokka model folder.")?;
     if file.file_name().is_some_and(|s| s == "model.safetensors") {
@@ -50,17 +110,18 @@ fn shared_dir(file: &Path) -> Result<std::path::PathBuf, String> {
         return Err("Choose a Pokka model or Ravi profile.".into());
     }
     let root = dir.parent().ok_or("Choose the Pokka models directory.")?;
-    let models: serde_json::Value =
-        serde_json::from_str(include_str!("../assets/persian/models.json"))
-            .map_err(|_| "Invalid Pokka catalog.")?;
-    let base = &models["pokka-mana"];
-    let sha = base["sha256"].as_str().ok_or("Missing Pokka revision.")?;
-    let folder = if base["original"] == sha {
-        "pokka-mana".to_owned()
-    } else {
-        format!("pokka-mana-{sha}")
-    };
-    Ok(root.join(folder))
+    Ok(root.join(directory("pokka-mana")))
+}
+
+fn ravi_path(file: &Path, dir: &Path) -> Result<Option<std::path::PathBuf>, String> {
+    if file.file_name().is_some_and(|s| s == RAVI_FILE) {
+        return Ok(Some(file.to_owned()));
+    }
+    if dir.ends_with(directory(MINI)) {
+        let root = dir.parent().ok_or("Choose the Pokka models directory.")?;
+        return Ok(Some(root.join("pokka-ravi").join(RAVI_FILE)));
+    }
+    Ok(None)
 }
 
 pub struct Pokka {
@@ -68,17 +129,22 @@ pub struct Pokka {
     frontend: PokkaFrontend,
     spec: Reading,
     ravi: Option<Reader>,
+    mini: bool,
 }
 
 impl Pokka {
     pub fn open(file: &Path) -> Result<Self, String> {
         let dir = shared_dir(file)?;
-        let local = file.file_name().is_some_and(|s| s == RAVI_FILE);
+        let profile = ravi_path(file, &dir)?;
+        let mini = dir.ends_with(directory(MINI));
+        if mini {
+            verify_mini(file)?;
+        }
         if !dir.join("model.safetensors").is_file() {
             return Err("Download Pokka · Mana before reading.".into());
         }
-        let (spec, ravi, preset) = if local {
-            let (spec, reader, voice) = Reader::load(file)?;
+        let (spec, ravi, preset) = if let Some(ref preset_path) = profile {
+            let (spec, reader, voice) = Reader::load(preset_path)?;
             (spec, Some(reader), voice)
         } else {
             (
@@ -91,7 +157,11 @@ impl Pokka {
         // from_dir streams the large tensor file. Avoid materializing another
         // half gigabyte of weights while loading on a phone.
         let path = dir.join("config.json");
-        let config = include_bytes!("../assets/persian/pokka-config.json");
+        let config: &[u8] = if mini {
+            include_bytes!("../assets/persian/pokka-mini-config.json")
+        } else {
+            include_bytes!("../assets/persian/pokka-config.json")
+        };
         if !path.exists()
             || std::fs::read(&path).map_err(|_| "Cannot read the Pokka configuration.")? != config
         {
@@ -113,6 +183,7 @@ impl Pokka {
             frontend,
             spec,
             ravi,
+            mini,
         })
     }
 
@@ -137,7 +208,7 @@ impl Pokka {
         let reviewed = self.ravi.is_some() && !crate::persian::radio_request();
         let written;
         let text = if reviewed {
-            written = ravi_reading::prepare(text);
+            written = ravi_reading::prepare(text, self.mini);
             written.as_str()
         } else {
             text
@@ -188,7 +259,11 @@ impl Pokka {
             let count = if reviewed { settings.ravi_attempts } else { 1 };
             for attempt in 0..count {
                 let candidate = ravi_reading::candidate(piece, attempt);
-                if reviewed {
+                if reviewed && self.mini {
+                    params.temp = settings.ravi_mini_temperature;
+                    params.seed = u64::from(settings.ravi_mini_seed)
+                        + attempt as u64 * u64::from(settings.ravi_mini_stride);
+                } else if reviewed {
                     params.seed = GenParams::default().seed;
                     if attempt != 0 && candidate == *piece {
                         params.seed = params.seed.wrapping_add(attempt as u64);
@@ -242,13 +317,17 @@ impl Pokka {
                                 .into(),
                         );
                     }
-                    eprintln!("warn: Ravi discarded an overlong candidate before playback");
+                    eprintln!(
+                        "warn: fallback: true, attempted=ravi_take, reason=duration_limit, taken=discard_before_playback"
+                    );
                     continue;
                 }
                 if reviewed {
                     wave = studio::process(wave, self.rate(), settings);
                     if ravi_reading::pitch_outlier(&wave, self.rate() as usize, settings) {
-                        eprintln!("warn: Ravi rejected a sustained pitch change before playback");
+                        eprintln!(
+                            "warn: fallback: true, attempted=ravi_take, reason=pitch_change, taken=discard_before_playback"
+                        );
                         continue;
                     }
                 }
@@ -312,6 +391,25 @@ mod tests {
         assert_eq!(shared_dir(preset).unwrap(), shared_dir(base).unwrap());
         assert!(shared_dir(Path::new("voices/pokka-ravi/unknown.bin")).is_err());
         validate(&reading().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn mini_uses_local_ravi_without_loading_the_full_base() {
+        let dir = Path::new("voices").join(directory(MINI));
+        let mini = dir.join("model.safetensors");
+        let full = Path::new("voices/pokka-ravi/ravi.pokka");
+        assert_eq!(shared_dir(&mini).unwrap(), dir);
+        assert_ne!(shared_dir(full).unwrap(), dir);
+        assert_eq!(ravi_path(&mini, &dir).unwrap().as_deref(), Some(full));
+        let mana = shared_dir(full).unwrap();
+        assert!(
+            ravi_path(&mana.join("model.safetensors"), &mana)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(ravi_path(full, &mana).unwrap().as_deref(), Some(full));
+        assert!(verify_mini(Path::new("Cargo.toml")).is_err());
+        assert_ne!(weights(MINI).sha256, weights("pokka-mana").sha256);
     }
 
     #[test]

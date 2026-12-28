@@ -106,7 +106,12 @@ The `Settings` submenu holds everything customizable:
     (`pokka-mana`). Its optional Ravi speaker (`pokka-ravi`) shares the same
     weights. Install a private Ravi profile with its pronunciation model at
     `models/pokka-ravi/ravi.pokka` and restart to use it in the menu,
-    CLI and local HTTP API. Keep the Mana download installed.
+    CLI and local HTTP API. Keep the Mana download for full Ravi.
+    Ravi Mini (`pokka-ravi-mini`) reads the same private profile with
+    [Pokka Mini Q8 weights](https://huggingface.co/bgub/pokka/resolve/b446ce463298e0b45565b8885c6ab5d74b5e141e/pokka-mini-web/model.safetensors)
+    in `models/pokka-ravi-mini/model.safetensors`. Restart after adding the
+    weights. Mini works without the full Mana download. All speech and
+    pronunciation processing stays on the device.
     Pocket v2 adds Dariush
     when `models/pocket-v2-dariush/dariush.onnx` is installed. Tiny Ava v2
     shares a single model between Mana (`tiny-ava-v2`), Parisa
@@ -378,6 +383,9 @@ The private Pokka Ravi reader uses these additional `[pocket]` settings in Smart
 | `ravi_periodicity` | 55 | Minimum periodicity for a voiced frame (20–85%) |
 | `ravi_voiced` | 32 | Minimum voiced share of the window (10–90%) |
 | `ravi_attempts` | 3 | Maximum performances per sentence (1–3). A rejected take stays out of the audio. If all fail, the reader reports the error. |
+| `ravi_mini_temperature` | 0.32 | Ravi Mini sampling temperature (0–1.5) |
+| `ravi_mini_seed` | 2177 | Ravi Mini initial sampling seed (unsigned 32-bit integer) |
+| `ravi_mini_stride` | 1 | Ravi Mini seed increment for a new take (positive unsigned 32-bit integer) |
 | `ravi_ms_per_char` | 215 | Length budget per character (100–600 ms), plus the voice profile’s buffer allowance |
 
 Pokka Ravi, Tiny Ava, Pocket and Pocket v2 apply the same speech cleanup as Readly. Set both noise reduction

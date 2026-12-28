@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 // Keep spelling, punctuation and explicit short vowels. The phone and desktop
 // may deliver the two sides of a full stop in separate synthesis requests.
-pub(super) fn prepare(input: &str) -> String {
+pub(super) fn prepare(input: &str, mini: bool) -> String {
     static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"\bساعتِ?\s*[،,]?\s+(یک|دو|سه|چهار|پنج|شش|هفت|هشت|نُ?ه|دَ?ه|یازده|دوازده|سیزده|چهارده|پانزده|شانزده|هفده|هجده|نوزده|بیست)(ِ?)\b"
@@ -64,9 +64,13 @@ pub(super) fn prepare(input: &str) -> String {
         .into_owned();
     text = text
         .replace("ساعتِ دوِ ", "ساعتِ دو ")
-        .replace("بعدازظهر", "بعد از ظهر")
-        .replace("ساعتِ دو بعد از ظهر", "ساعتِ دو بَعد از ظهر")
-        .replace("، به وقت آتلانتا", " به وقتِ آتلانتا");
+        .replace("بعدازظهر", "بعد از ظهر");
+    text = if mini {
+        text.replace("بعد از ظهر", "بَعْد از ظُهر")
+    } else {
+        text.replace("ساعتِ دو بعد از ظهر", "ساعتِ دو بَعد از ظهر")
+    }
+    .replace("، به وقت آتلانتا", " به وقتِ آتلانتا");
     text = FRACTION.replace_all(&text, "نُه و $1").into_owned();
     text = MEASURE.replace_all(&text, "نُهْ $1").into_owned();
     text = EZAFE.replace_all(&text, "$1‌ی $2").into_owned();
@@ -195,9 +199,11 @@ mod tests {
                 "هشدارِ سیل صادر شده. از جاده‌های آب‌گرفته عبور نکنید!",
             ),
         ] {
-            assert_eq!(prepare(raw), marked);
-            assert_eq!(prepare(marked), marked);
+            assert_eq!(prepare(raw, false), marked);
+            assert_eq!(prepare(marked, false), marked);
         }
+        assert_eq!(prepare("ساعت ۲ بعدازظهر", true), "ساعتِ دو بَعْد از ظُهر");
+        assert_eq!(prepare("ساعت ۳ بعد از ظهر", true), "ساعتِ سه بَعْد از ظُهر");
         assert!(before_advice("هشدارِ سیل صادر شده."));
         assert!(!before_advice("هشدارِ سیل صادر شده،"));
     }
@@ -207,11 +213,11 @@ mod tests {
         assert_eq!(candidate("آیا رفت؟", 1), "آیا رفت؟");
         assert_eq!(candidate("صبر کن، می‌رسم.", 2), "صبر کن می‌رسم.");
         assert_eq!(
-            prepare("از جاده‌های آب‌گرفته، عبور نکنید."),
+            prepare("از جاده‌های آب‌گرفته، عبور نکنید.", false),
             "از جاده‌های آب‌گرفته عبور نکنید!"
         );
         assert_eq!(
-            prepare("با صدای ابی و سیاوش قمیشی"),
+            prepare("با صدای ابی و سیاوش قمیشی", false),
             "با صدای اِبّی و سیاوش قُمیشی"
         );
     }

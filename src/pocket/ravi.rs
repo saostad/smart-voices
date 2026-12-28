@@ -1,6 +1,6 @@
 //! Local Pokka speech data. The RV01 file holds a speaker tensor, a reading
 //! profile and the context model for words Pokka can disambiguate in writing.
-//! Validate the entire pack before parsing data or opening the ONNX graph.
+//! Authenticate the header before parsing it, then validate the whole pack and the deferred graph.
 use super::{Word, context_scores};
 use crate::pocket::runtime::{extract_f32, ort_environment, tensor_i64};
 use crate::pokka::{RAVI_BYTES, Reading};
@@ -11,6 +11,7 @@ use serde::Deserialize;
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
+    io::{Read, Seek, SeekFrom},
     path::Path,
     sync::Mutex,
 };
@@ -65,23 +66,26 @@ struct Vocabulary {
 
 pub(crate) struct Reader {
     lex: Lexicon,
-    net: Mutex<Session>,
+    path: std::path::PathBuf,
+    net: Mutex<Option<Session>>,
 }
 
-fn unpack(bytes: &[u8]) -> Result<(Package, &[u8]), String> {
-    if bytes.len() as u64 != RAVI_BYTES || &bytes[..4] != b"RV01" {
-        return Err(INVALID.into());
-    }
-    let sum = digest(&SHA256, bytes)
+const HEADER_BYTES: usize = 1673773;
+const HEADER_SHA: &str = "2ae270bfef9c15e7007e75dec4c0af350ce7b1392cf2887d59e01b114d58e5f8";
+const NET_SHA: &str = "b44b49f7df56520db1f12360100de163e5a16ebe88cc11613e611005738ce8c9";
+
+fn matches(bytes: &[u8], expected: &str) -> bool {
+    digest(&SHA256, bytes)
         .as_ref()
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    if sum != DIGEST {
+        .map(|v| format!("{v:02x}"))
+        .collect::<String>()
+        == expected
+}
+fn parse_header(meta: &[u8]) -> Result<Package, String> {
+    if meta.len() != HEADER_BYTES || !matches(meta, HEADER_SHA) {
         return Err(INVALID.into());
     }
-    let size = u32::from_le_bytes(bytes[4..8].try_into().map_err(|_| INVALID)?) as usize;
-    let (meta, network) = bytes[8..].split_at_checked(size).ok_or(INVALID)?;
     let package: Package = serde_json::from_slice(meta).map_err(|_| INVALID)?;
     let catalog: serde_json::Value =
         serde_json::from_str(include_str!("../../assets/persian/models.json"))
@@ -89,7 +93,7 @@ fn unpack(bytes: &[u8]) -> Result<(Package, &[u8]), String> {
     if catalog["pokka-mana"]["sha256"] != package.base {
         return Err(INVALID.into());
     }
-    Ok((package, network))
+    Ok(package)
 }
 
 impl Reader {
@@ -97,26 +101,70 @@ impl Reader {
         if file.metadata().map_err(|_| INVALID)?.len() != RAVI_BYTES {
             return Err(INVALID.into());
         }
-        let bytes = std::fs::read(file).map_err(|_| INVALID)?;
-        let (package, network) = unpack(&bytes)?;
+        let mut input = std::fs::File::open(file).map_err(|_| INVALID)?;
+        let mut prefix = [0u8; 8];
+        input.read_exact(&mut prefix).map_err(|_| INVALID)?;
+        if &prefix[..4] != b"RV01"
+            || u32::from_le_bytes(prefix[4..].try_into().map_err(|_| INVALID)?) as usize
+                != HEADER_BYTES
+        {
+            return Err(INVALID.into());
+        }
+        let mut header = vec![0; HEADER_BYTES];
+        input.read_exact(&mut header).map_err(|_| INVALID)?;
+        let package = parse_header(&header)?;
+        // Stream the remaining file through the original full-pack identity check.
+        let mut context = ring::digest::Context::new(&SHA256);
+        context.update(&prefix);
+        context.update(&header);
+        loop {
+            let n = input.read(&mut header).map_err(|_| INVALID)?;
+            if n == 0 {
+                break;
+            }
+            context.update(&header[..n]);
+        }
+        let sum: String = context
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|v| format!("{v:02x}"))
+            .collect();
+        if sum != DIGEST {
+            return Err(INVALID.into());
+        }
         let voice = STANDARD.decode(package.preset).map_err(|_| INVALID)?;
-        let env = ort_environment().map_err(|_| ERROR)?;
-        let session = Session::builder(env)
-            .map_err(|_| ERROR)?
-            .with_intra_threads(package.lex.tokenizer.threads)
-            .map_err(|_| ERROR)?
-            .with_inter_threads(1)
-            .map_err(|_| ERROR)?
-            .commit_from_memory(network)
-            .map_err(|_| ERROR)?;
         Ok((
             package.readings,
             Self {
+                path: file.to_path_buf(),
                 lex: package.lex,
-                net: Mutex::new(session),
+                net: Mutex::new(None),
             },
             voice,
         ))
+    }
+    fn context_session(&self) -> Result<Session, String> {
+        let mut file = std::fs::File::open(&self.path).map_err(|_| INVALID)?;
+        let start = 8 + HEADER_BYTES as u64;
+        if file.metadata().map_err(|_| INVALID)?.len() != RAVI_BYTES {
+            return Err(INVALID.into());
+        }
+        file.seek(SeekFrom::Start(start)).map_err(|_| INVALID)?;
+        let mut network = vec![0; (RAVI_BYTES - start) as usize];
+        file.read_exact(&mut network).map_err(|_| INVALID)?;
+        if !matches(&network, NET_SHA) {
+            return Err(INVALID.into());
+        }
+        let env = ort_environment().map_err(|_| ERROR)?;
+        Session::builder(env)
+            .map_err(|_| ERROR)?
+            .with_intra_threads(self.lex.tokenizer.threads)
+            .map_err(|_| ERROR)?
+            .with_inter_threads(1)
+            .map_err(|_| ERROR)?
+            .commit_from_memory(&network)
+            .map_err(|_| ERROR.to_owned())
     }
     pub(crate) fn family_link(&self, words: &[&str], j: usize) -> bool {
         let head = words[j];
@@ -166,7 +214,11 @@ impl Reader {
             Cow::Borrowed("tokens"),
             tensor_i64(vec![1, n], ids).map_err(|_| ERROR)?.into(),
         )];
-        let mut net = self.net.lock().map_err(|_| ERROR)?;
+        let mut slot = self.net.lock().map_err(|_| ERROR)?;
+        if slot.is_none() {
+            *slot = Some(self.context_session()?);
+        }
+        let net = slot.as_mut().ok_or(ERROR)?;
         let result = net
             .run(SessionInputs::<'_, '_, 0>::ValueMap(input))
             .map_err(|_| ERROR)?;
@@ -283,8 +335,8 @@ mod tests {
     use super::*;
     #[test]
     fn invalid_pack_is_rejected_before_loading_network() {
-        assert!(unpack(b"RV01").is_err());
-        assert!(unpack(&[]).is_err());
+        assert!(parse_header(b"RV01").is_err());
+        assert!(parse_header(&[]).is_err());
     }
     #[test]
     fn close_readings_defer_to_the_next_scorer() {
