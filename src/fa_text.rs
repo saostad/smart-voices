@@ -336,6 +336,15 @@ fn technical_tokens(text: &str) -> String {
             .collect::<Vec<_>>()
             .join(" ")
     };
+    // A colon after a source file starts a line reference, not a clock.
+    static LOCATION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(\b[a-z0-9_-]+\.(?:[cm]?[jt]sx?|py|rs|kt|kts|java|go|rb|php|swift|cpp|cc|c|h|cs|html|css|vue|md|json|xml|ya?ml|sh|sql|dart)):([0-9۰-۹٠-٩]+)").unwrap()
+    });
+    static UNIT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)([0-9۰-۹٠-٩])(kwh)\b").unwrap());
+    let locations = LOCATION.replace_all(text, "$1، خط $2");
+    let input = UNIT.replace_all(&locations, "$1 $2");
+    let text = input.as_ref();
     let versions = VERSION.replace_all(text, |m: &Captures<'_>| {
         let mut previous = text[..m.get(0).unwrap().start()].split_whitespace().rev();
         let mut prefix = previous.next();

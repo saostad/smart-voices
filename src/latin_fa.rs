@@ -200,7 +200,23 @@ fn notation(text: &str) -> String {
         LazyLock::new(|| Regex::new(r"[a-zA-Z][a-zA-Z0-9_-]*(?:/[a-zA-Z0-9_-]+)+").unwrap());
     static VS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bvs\.?\s+").unwrap());
     static AND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*&\s*").unwrap());
-    let quarters = QUARTER.replace_all(text, |m: &Captures<'_>| match &m[1] {
+    static ROUTE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\bATL\s+(?:to|→|به)\s+FLL\b").unwrap());
+    static DAY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+([0-9]{1,2})(?:st|nd|rd|th)\b").unwrap()
+    });
+    static SLUG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(^|[\s(])(/[-a-zA-Z0-9_]+/)").unwrap());
+    let slugs = SLUG.replace_all(text, |m: &Captures<'_>| {
+        format!(
+            "{}اِسلَش {} اِسلَش",
+            &m[1],
+            m[2].trim_matches('/').replace('-', " دَش ")
+        )
+    });
+    let route = ROUTE.replace_all(&slugs, "آتلانتا تا فورت لاتِردِیل");
+    let days = DAY.replace_all(&route, "$2 $1");
+    let quarters = QUARTER.replace_all(&days, |m: &Captures<'_>| match &m[1] {
         "1" | "۱" | "١" => "کیو وان",
         "2" | "۲" | "٢" => "کیو تو",
         "3" | "۳" | "٣" => "کیو تری",

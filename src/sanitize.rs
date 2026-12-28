@@ -719,8 +719,12 @@ fn list_item_segment(
     }
     let mut item_text = cleaned;
     if ordered {
-        prefix.push_str(&ordinal_prefix(number));
-        item_text = decapitalize_after_ordinal(&item_text);
+        if chunk_language(&item_text) == Lang::Persian {
+            prefix.push_str(&format!("{number}، "));
+        } else {
+            prefix.push_str(&ordinal_prefix(number));
+            item_text = decapitalize_after_ordinal(&item_text);
+        }
     }
     Some(SpeechSegment {
         text: with_terminal_punctuation(&(prefix + &item_text)),
@@ -1858,6 +1862,13 @@ mod tests {
                 seg("Bananas.", SpeechPause::Medium),
             ]
         );
+    }
+
+    #[test]
+    fn numbered_persian_items_use_persian_pauses() {
+        let result = sanitize("1. گزارش اول\n2. گزارش دوم", &SanitizerOptions::default());
+        assert_eq!(result[0].text, "1، گزارش اول.");
+        assert_eq!(result[1].text, "2، گزارش دوم.");
     }
 
     #[test]

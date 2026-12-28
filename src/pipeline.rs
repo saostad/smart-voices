@@ -78,13 +78,24 @@ pub fn spoken_text(
                 .apply(chunk_text)
                 .chars()
                 .map(|c| match c {
+                    '«' => '“',
+                    '»' => '”',
+                    '•' | '·' | '▪' | '◦' => '—',
+                    '،' => ',',
+                    '؛' => ';',
+                    '؟' => '?',
                     '٪' => '%',
                     '٫' => '.',
                     '٬' => ',',
                     _ => crate::pocket::normalize_fa::fold_digit(c),
                 })
                 .collect();
-            normalize(&english, options)
+            let spoken = normalize(&english, options);
+            if options.normalize_text {
+                english_names(&spoken)
+            } else {
+                spoken
+            }
         }
         Lang::Persian => {
             let result = persianize(&expand(&pronunciations.apply_persian(chunk_text)));
@@ -94,10 +105,59 @@ pub fn spoken_text(
     }
 }
 
+// Apply to the spoken form only, after the user's dictionary and number rules.
+fn english_names(text: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static NAMES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(saeid|vaataa)\b").unwrap());
+    NAMES
+        .replace_all(text, |m: &regex::Captures<'_>| {
+            if m[0].eq_ignore_ascii_case("saeid") {
+                "Sah-eed"
+            } else {
+                "Vah-tah"
+            }
+        })
+        .into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sanitize::{BareUrls, CodeBlocks, Tables};
+
+    #[test]
+    fn embedded_terms_preserve_units_and_line_numbers() {
+        assert_eq!(
+            english_names("Saeid, Vaataa's Saeidi."),
+            "Sah-eed, Vah-tah's Saeidi."
+        );
+        for (raw, expected) in [
+            ("مصرف ۲۱ kWh", "مصرف ۲۱ کیلووات ساعت"),
+            ("مصرف 2.5kWh", "مصرف 2.5 کیلووات ساعت"),
+            ("در app.ts:14-18", "در اپ دات تی اِس، خط 14 تا 18"),
+            ("در app.ts:35", "در اپ دات تی اِس، خط 35"),
+            ("Saeid", "سَعید"),
+            ("مسیر /gold-buyers/", "مسیر اِسلَش گُلد دَش بایِرز اِسلَش"),
+            ("پرواز ATL to FLL", "پرواز آتلانتا تا فورت لاتِردِیل"),
+            ("December 28th", "28 دیسِمبِر"),
+        ] {
+            assert_eq!(persianize(&expand(raw)).text, expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn english_passages_use_speakable_punctuation() {
+        let result = spoken_text(
+            "«Hello» • world، now؟",
+            Lang::English,
+            &Pronunciations::with_defaults(),
+            NormalizeOptions::default(),
+        );
+        assert!(!result.contains(['«', '»', '•', '،', '؟']));
+        assert!(result.contains("Hello") && result.contains("world"));
+    }
 
     #[test]
     fn english_headings_accept_both_persian_and_arabic_digits() {

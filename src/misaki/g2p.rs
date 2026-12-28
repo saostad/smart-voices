@@ -88,6 +88,10 @@ impl G2P {
                 pronounce(word)?
             } else if word.chars().count() == 1 && ";:,.!?—…\"()“”".contains(word) {
                 word.to_owned()
+            } else if matches!(word, "'" | "’" | "‘") {
+                // TOKEN_RE keeps don't and it's whole. A remaining apostrophe
+                // is a quote or silent plural possessive, never a spoken word.
+                String::new()
             } else if matches!(word, "-" | "–") {
                 "—".to_owned()
             } else if matches!(word, "[" | "{") {
@@ -202,6 +206,23 @@ mod tests {
             Err("pronunciation unavailable".into())
         );
     }
+    #[test]
+    fn separate_apostrophes_do_not_need_pronunciation() {
+        for input in [
+            "'hello' world",
+            "‘hello’ world",
+            "hello’ world",
+            "hello' world",
+        ] {
+            assert_eq!(
+                tiny()
+                    .g2p_using(input, |_| Err("unexpected token".into()))
+                    .unwrap(),
+                "hello world"
+            );
+        }
+    }
+
     #[test]
     fn technical_text_punctuation_and_symbols_are_converted() {
         let result = tiny()

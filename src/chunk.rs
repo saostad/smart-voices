@@ -37,6 +37,54 @@ impl Default for SpeechChunker {
     }
 }
 
+// Isolate quoted English sentences before splitting at stops. Do not
+// switch voices for a name, abbreviation, or quoted product title.
+fn passages(text: &str) -> Vec<&str> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static QUOTED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"«[^«»\n]+»|“[^“”\n]+”|"[^"\n]+""#).unwrap());
+    static CLAUSE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(you|we|they|needs?|review|have|has|is|are|was|were|please)\b").unwrap()
+    });
+    if !text.contains(['«', '“', '"'])
+        || !text
+            .chars()
+            .any(|c| c.is_alphabetic() && crate::lang::is_arabic_script(c))
+    {
+        return vec![text];
+    }
+    let mut spans = Vec::new();
+    let mut start = 0;
+    for found in QUOTED.find_iter(text) {
+        let quote = found.as_str();
+        if !quote.chars().any(|c| c.is_ascii_alphabetic())
+            || quote
+                .chars()
+                .any(|c| c.is_alphabetic() && !c.is_ascii_alphabetic())
+            || !quote.contains(char::is_whitespace)
+            || (!matches!(quote.chars().rev().nth(1), Some('.' | '!' | '?'))
+                && !CLAUSE.is_match(quote))
+        {
+            continue;
+        }
+        let before = &text[start..found.start()];
+        if before.chars().any(char::is_alphanumeric) {
+            spans.push(before.trim());
+            start = found.start();
+        }
+        let after =
+            text[found.end()..].trim_start_matches(['،', ',', '؛', ';', ':', '!', '?', '.', '؟']);
+        let end = text.len() - after.len();
+        spans.push(text[start..end].trim());
+        start = end;
+    }
+    if !text[start..].trim().is_empty() {
+        spans.push(text[start..].trim());
+    }
+    spans
+}
+
 impl SpeechChunker {
     /// Chunker with the default schedule (50 chars for chunk 1, 150 for
     /// chunk 2, 300 after) for fast first audio.
@@ -74,7 +122,7 @@ impl SpeechChunker {
                 continue;
             }
             let mut texts: Vec<String> = Vec::new();
-            for sentence in split_sentences(trimmed) {
+            for sentence in passages(trimmed).into_iter().flat_map(split_sentences) {
                 if !sentence.chars().any(char::is_alphanumeric)
                     && let Some(previous) = texts.last_mut()
                 {
@@ -377,6 +425,15 @@ fn is_abbreviation_before(chars: &[char], dot: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_quotation_has_its_own_voice_boundary() {
+        assert_eq!(
+            passages("گفت «Good morning. Happy Monday!» و رفت."),
+            ["گفت", "«Good morning. Happy Monday!»", "و رفت."]
+        );
+        assert_eq!(passages("گزارش «Legacy Gold» را خواند.").len(), 1);
+    }
 
     fn seg(text: &str, pause: SpeechPause) -> SpeechSegment {
         SpeechSegment {

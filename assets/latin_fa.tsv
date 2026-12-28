@@ -6,20 +6,30 @@ activity	اَکتیویتی	?aktiviti
 addition	اَدیشِن	?adiSen
 admin	ادمین	?admin
 adobe	ادوبی	?adobi
+ads	اَدز	?adz
 advice	اَدوایس	?edvAys
 advisor	اَدوایزِر	?edvAyzer
+ago	اَگو	?ago
 ai	ای‌آی	?ey?Ay
 air	ایر	?eyr
 algorithm	الگوریتم	?algoritm
+alpharetta	اَلفارِتا	?alfAretA
+also	آلسو	?Also
 amazon	آمازون	?AmAzon
 amd	ای‌ام‌دی	?ey?emdi
+an	اَن	?an
 android	اندروید	?anderoyd
 api	ای‌پی‌آی	?eypi?Ay
 apk	اِی پی کِی	?eypikey
 app	اپ	?ap
 apple	اپل	?apel
 application	اپلیکیشن	?aplikeySen
+apps	اَپس	?aps
+as	اَز	?az
+assistant	اَسیستِنت	?asistent
+atl	اِی تی اِل	?eyti?el
 atlanta	آتلانتا	?AtlAntA
+attention	اَتِنشِن	?atenSen
 audio	آدیو	?Adiyo
 azure	آژور	?A;ur
 backup	بک‌آپ	bek?Ap
@@ -34,12 +44,15 @@ bitcoin	بیت‌کوین	bitkoyn
 blog	بلاگ	belAg
 bluetooth	بلوتوث	bolutus
 book	بوک	buk
+boxes	باکسِز	bAksez
+boys	بویز	boyz
 brief	بریف	brif
 browser	براوزر	berAvzer
 bug	باگ	bAg
 build	بیلد	bild
 builder	بیلدِر	bilder
 building	بیلدینگ	bilding
+bulk	بالک	bAlk
 business	بیزینس	biznes
 button	باتن	bAten
 buy	بای	bAy
@@ -63,6 +76,7 @@ city	سیتی	siti
 claude	کلود	kelod
 click	کلیک	kelik
 client	کلایِنت	kelAyent
+clientbriefsectioncore	کلایِنت بریف سِکشِن کور	kelAyentberifsekSenkor
 cloud	کلود	kelod
 cm	سانتی‌متر	sAntimetr
 code	کد	kod
@@ -73,27 +87,36 @@ commit	کامیت	kAmit
 company	کمپانی	kompAni
 computer	کامپیوتر	kAmpiyuter
 conference	کنفرانس	konferAns
+connected	کانِکتِد	kAnekted
 construction	کانسترَکشِن	kAnesterakSen
 content	کانتنت	kAntent
 contract	کانترَکت	kAnterakt
 cookie	کوکی	kuki
 copilot	کوپایلوت	kopAylot
 copy	کپی	kopi
+costco	کاسکو	kAsko
 course	کورس	kurs
 cpu	سی‌پی‌یو	sipiyu
 credit	کرِدیت	keredit
+crm	سی آر اِم	si?Ar?em
 crypto	کریپتو	keripto
 css	سی‌اس‌اس	si?es?es
 cursor	کرسر	kersor
+daily	دِیلی	deyli
 data	دیتا	ditA
 database	دیتابیس	ditAbeys
+debrief	دی‌بریف	dibrif
 debug	دیباگ	dibAg
+december	دیسِمبِر	disember
 deepseek	دیپ‌سیک	dipsik
 default	دیفالت	difAlt
 delete	دیلیت	dilit
+deliveries	دِلیوِریز	deliveriz
+delta	دِلتا	deltA
 demo	دِمو	demo
 design	دیزاین	dizAyn
 desktop	دسکتاپ	desktAp
+deterministic	دیتِرمینیستیک	diterministik
 developer	دولوپر	developer
 development	دِوِلُپمِنت	developement
 device	دیوایس	divAys
@@ -118,8 +141,10 @@ equity	اِکوئیتی	?ekuiti
 error	ارور	?eror
 estimate	اِستیمِیت	?estimeyt
 evergreen	اِوِرگرین	?evergrin
+everything	اِوری‌تینگ	?everiting
 excel	اکسل	?eksel
 exchange	اِکسچِینج	?eksCeynj
+executive	اِگْزِکیوتیو	?egzekiyutiv
 export	اکسپورت	?eksport
 facebook	فیس‌بوک	feysbuk
 fallback	فال‌بَک	fAlbak
@@ -134,12 +159,16 @@ finance	فای‌نَنس	fAynans
 financial	فاینَنشِل	fAynanSel
 firefox	فایرفاکس	fAyerfAks
 firmware	فرم‌ور	fermver
+flagged	فْلَگد	felagd
 flash	فلش	feleS
 flight	فلایت	felAyt
+fll	اِف اِل اِل	?ef?el?el
 floor	فلور	felur
 flutter	فلاتر	felAter
 folder	فولدر	folder
 font	فونت	font
+for	فُر	for
+fort	فورت	fort
 fps	فریم در ثانیه	fereymdarsAniye
 frag	فْرَگ	ferag
 frame	فریم	fereym
@@ -151,14 +180,18 @@ function	فانکشن	fAnkSen
 fund	فاند	fAnd
 galaxy	گلکسی	galaksi
 game	گیم	geym
+gbp	جی بی پی	jibipi
+gcp	جی سی پی	jisipi
 gemini	جمینای	jeminAy
 georgia	جُرجیا	jorjiyA
+gifts	گیفتس	gifts
 git	گیت	
 github	گیت‌هاب	githAb
 gitlab	گیت‌لب	gitlab
 gmail	جی‌میل	jimeyl
 go	گو	
 gold	گُلد	gold
+good	گود	gud
 google	گوگل	gugel
 gps	جی‌پی‌اس	jipi?es
 gpt	جی‌پی‌تی	jipiti
@@ -169,14 +202,19 @@ group	گروپ	gerup
 growth	گروث	gerus
 guide	گاید	gAyd
 hacker	هکر	haker
+happy	هَپی	hapi
 hardware	هاردور	hArdver
 hashtag	هشتگ	haStag
+have	هَو	hav
 hd	اچ‌دی	?eCdi
 headline	هدلاین	hedlAyn
 heloc	هیلاک	hilAk
+holiday	هالیدِی	hAlidey
 home	هوم	hom
 host	هاست	hAst
 hosting	هاستینگ	hAsting
+hour	آوِر	?Aver
+hours	آوِرز	?Averz
 house	هاوس	hAus
 housing	هاوزینگ	hAuzing
 hp	اچ‌پی	?eCpi
@@ -204,6 +242,7 @@ ip	آی‌پی	?Aypi
 ipad	آیپد	?Aypad
 iphone	آیفون	?Ayfon
 it	آی‌تی	?Ayti
+its	ایتس	?its
 java	جاوا	jAvA
 javascript	جاوااسکریپت	jAvA?eskeript
 jet	جِت	jet
@@ -211,24 +250,31 @@ jetbrains	جت‌برینز	jetbereynz
 jetstream	جت استریم	jet?esterim
 jewelry	جولری	juleri
 jf	جِی اِف	jey?ef
+job	جاب	jAb
 json	جیسون	jeyson
 keyboard	کیبورد	kibord
 kg	کیلوگرم	kilugeram
 kids	کیدز	kidz
+kilowatt	کیلووات	kilovAt
 kitco	کیتکو	kitko
 km	کیلومتر	kilometr
 kotlin	کاتلین	kAtlin
 kt	کِی تی	keyti
 kubernetes	کوبرنتیز	kubernetiz
+kwh	کیلووات ساعت	kilovAtsA?at
 land	لَند	land
 laptop	لپ‌تاپ	laptAp
+lauderdale	لاتِردِیل	lAterdeyl
 launch	لانچ	lAnC
 led	ال‌ای‌دی	?el?idi
 legacy	لِگِسی	legesi
+less	لِس	les
 lg	ال‌جی	?elji
+liangstar	لیانگ‌استار	liyAngestAr
 license	لایسنس	lAysens
 like	لایک	lAyk
 line	لاین	lAyn
+lines	لاینز	lAynz
 link	لینک	link
 linkedin	لینکدین	linkdin
 lint	لینت	lint
@@ -237,7 +283,7 @@ lintvitalrelease	لینت وایتِل ریلیس	lintvAytelrilis
 linux	لینوکس	linuks
 live	لایو	lAyv
 llc	اِل اِل سی	?el?elsi
-llm	ال‌ال‌ام	?el?el?em
+llm	اِل اِل اِم	?el?el?em
 loading	لودینگ	loding
 loan	لُون	lun
 loans	لُونز	lunz
@@ -248,9 +294,11 @@ logo	لوگو	logo
 mac	مک	mak
 macbook	مک‌بوک	makbuk
 macos	مک‌او‌اس	mak?o?es
+mail	میل	meyl
 main	مِین	meyn
 mainactivity	مِین اَکتیویتی	meyn?aktiviti
 manager	منیجر	manijer
+manta	مَنتا	mantA
 market	مارکت	mArket
 marketing	مارکتینگ	mArketing
 markets	مارکِتس	mArkets
@@ -271,26 +319,37 @@ mm	میلی‌متر	milimetr
 mobile	موبایل	mobAyl
 model	مدل	model
 modem	مودم	modem
+monday	ماندِی	mAndey
 money	مانی	mAni
 monitor	مانیتور	mAnitor
+morning	مورنینگ	morning
 mortgage	مورگِج	murgej
 motion	موشِن	moSen
+motors	موتورز	motorz
 mouse	ماوس	mAvs
 mozilla	موزیلا	mozilA
+mute	میوت	miyut
 nasa	ناسا	nAsA
+needs	نیدز	nidz
 net	نت	
 netflix	نتفلیکس	netfiliks
 network	نتورک	netvork
+new	نیو	niyu
 news	نیوز	niuz
+next	نِکست	nekst
 node	نود	
 nokia	نوکیا	nokiyA
+not	نات	nAt
 note	نوت	not
+nothing	ناتینگ	nAting
 notification	نوتیفیکیشن	notifikeySen
 notion	نوشن	noSen
 nvidia	انویدیا	?envidiyA
+of	آو	?Av
 office	آفیس	?Afis
 offline	آفلاین	?AflAyn
 ok	اوکی	?okey
+one	وان	vAn
 online	آنلاین	?AnlAyn
 open	اوپن	?open
 openai	اوپن‌ای‌آی	?open?ey?Ay
@@ -300,6 +359,8 @@ org	ارگ
 os	او‌اس	?o?es
 out	آوت	?Aut
 outlook	اوت‌لوک	?Avtluk
+over	اُوِر	?over
+overdue	اُوِردیو	?overdiyu
 owner	اُونِر	?ouner
 package	پکیج	pakij
 page	پیج	peyj
@@ -309,6 +370,7 @@ payment	پِیمِنت	peyment
 paypal	پی‌پال	peypAl
 pc	پی‌سی	pisi
 pdf	پی‌دی‌اف	pidi?ef
+pending	پِندینگ	pending
 perfetto	پِرفِتّو	perfeto
 performance	پرفورمنس	performAns
 permit	پِرمیت	permit
@@ -327,6 +389,7 @@ plus	پلاس	pelAs
 podcast	پادکست	pAdkast
 portal	پورتال	portAl
 post	پست	
+power	پاوِر	pAver
 powerpoint	پاورپوینت	pAverpoynt
 premium	پریمیوم	perimiyom
 price	پرایس	perAys
@@ -369,11 +432,16 @@ reserve	ریزِرو	rizerv
 resolution	رِزولوشِن	rezoluSen
 retail	ریتیل	riteyl
 return	ریتِرن	ritern
+review	ریویو	riviyu
+riza	ریزا	rizA
 roi	آر اُو آی	?Ar?ou?Ay
 router	روتر	ruter
 ruby	روبی	rubi
+run	ران	rAn
 rush	راش	rAS
 rust	راست	
+sade	سِید	seyd
+saeid	سَعید	sa?id
 safari	سافاری	sAfAri
 sale	سِیل	seyl
 sales	سِیلز	seylz
@@ -400,25 +468,32 @@ shopify	شاپیفای	SApifAy
 shortcut	شورتکات	SortkAt
 silver	سیلوِر	silver
 site	سایت	sAyt
+skipped	اِسکیپت	?eskipt
+sku	اِس کِی یو	?eskeyyu
 skype	اسکایپ	?eskAyp
 slack	اسلک	?eslak
 smart	اسمارت	?esmArt
 sms	اس‌ام‌اس	?es?em?es
 snapchat	اسنپ‌چت	?esnapCat
 snapp	اسنپ	?esnap
+snooze	اِسنوز	?esnuz
 social	سوشال	suSAl
 software	سافت‌ور	sAftver
 sony	سونی	soni
 spam	اسپم	?espam
 speaker	اسپیکر	?espiker
 speed	اِسپید	?espid
+spend	اِسپِند	?espend
 spot	اِسپات	?espAt
 spotify	اسپاتیفای	?espAtifAy
 sql	اس‌کیو‌ال	?eskiyu?el
+src	اِس آر سی	?es?Arsi
 stackoverflow	استک‌اورفلو	?estak?overfelo
+stale	اِستِیل	?esteyl
 start	استارت	?estArt
 startup	استارتاپ	?estArt?Ap
 steam	استیم	?estim
+step	اِستِپ	?estep
 sticker	استیکر	?estiker
 stock	اِستاک	?estAk
 storage	استوریج	?estorij
@@ -430,11 +505,16 @@ stripe	استرایپ	?esterAyp
 studio	استودیو	?estudiyo
 style	استایل	?estAyl
 subscribe	سابسکرایب	sAbeskerAyb
+suggestion	ساجِسچِن	sajesteSen
+summary	سامِری	sAmeri
 sums	سامز	sAmz
 support	ساپورت	sAport
 surface	سرفیس	serfis
 swift	سوئیفت	su?ift
+swimsuit	سْویم سوت	sevimsut
 switch	سوییچ	su?iC
+sync	سینک	sink
+synced	سینکت	sinkt
 system	سیستم	sistem
 tablet	تبلت	tablet
 tax	تَکس	taks
@@ -446,10 +526,17 @@ tencent	تنسنت	tensent
 tesla	تسلا	teslA
 test	تست	test
 text	تکست	tekst
+th	ث	s
+than	ذَن	zan
+thats	ذَتس	zats
 the	دِ	de
 theme	تم	tem
+thing	تینگ	ting
+this	دیس	dis
 tiktok	تیک‌تاک	tiktAk
+to	تُو	tu
 today	تودِی	tudey
+toggle	تاگِل	tAgel
 token	توکن	token
 tool	تول	tul
 tools	تولز	tulz
@@ -462,9 +549,12 @@ trailflight	ترِیل فلایت	tereylfelAyt
 trailrenderer	ترِیل رندرِر	tereylrenderer
 trend	ترند	terend
 trends	ترِندز	terendz
+ts	تی اِس	ti?es
+tts	تی تی اِس	titi?es
 tv	تی وی	tivi
 twitch	توییچ	tu?iC
 twitter	توییتر	tu?iter
+two	تُو	tu
 typescript	تایپ‌اسکریپت	tAyp?eskeript
 uber	اوبر	?uber
 ui	یو‌آی	yu?Ay
@@ -476,13 +566,17 @@ update	آپدیت	?Apdeyt
 upgrade	آپگرید	?Apgreyd
 upload	آپلود	?Aplod
 url	یو‌آر‌ال	yu?Ar?el
+usage	یوسِج	yusej
 usb	یو‌اس‌بی	yu?esbi
+usd	یو اِس دی	yu?esdi
 user	یوزر	yuzer
 uv	یو وی	yuvi
 uvrect	یو وی رِکت	yuvirekt
 ux	یو‌ایکس	yu?eks
 vaataa	واتا	vAtA
+vada	وِیدا	veydA
 value	وَلیو	valyu
+verification	وِریفیکِیشِن	verifikeySen
 version	وِرژِن	ver;en
 versioncode	وِرژِن کد	ver;enkod
 viber	وایبر	vAyber
@@ -492,12 +586,15 @@ virtual	ویرچوال	virCu?Al
 visa	ویزا	vizA
 visual	ویژوال	vi;u?Al
 vital	وایتِل	vAytel
+voicedescription	وُیس دیسکریپشِن	voysdisekripSen
 volkswagen	فولکس‌واگن	folkesvAgen
 vpn	وی‌پی‌ان	vipi?en
 vs	وی‌اس	vi?es
 vscode	وی‌اس‌کد	vi?eskod
 walmart	والمارت	vAlmArt
 watch	واچ	vAC
+way	وِی	vey
+waze	وِیز	veyz
 web	وب	veb
 webinar	وبینار	vebinAr
 website	وب‌سایت	vebsAyt
@@ -511,6 +608,8 @@ word	ورد
 wordpress	وردپرس	vordperes
 workflow	وُرک‌فلو	vorkfelo
 workspace	ورک‌اسپیس	vork?espeys
+worthknowing	وُرث نوئینگ	vorsno?ing
+writer	رایتر	rAyter
 www	دابلیو‌دابلیو‌دابلیو	dAbelyudAbelyudAbelyu
 xag	ایکس اِی جی	?iks?eyji
 xau	ایکس اِی یو	?iks?eyyu
@@ -518,5 +617,7 @@ xiaomi	شیائومی	SiyA?omi
 xpt	ایکس پی تی	?ikspiti
 year	ییر	yir
 yolo	یولو	yolo
+you	یو	yu
 youtube	یوتیوب	yutiyub
 zoom	زوم	zum
+zynex	زاینِکس	zAyneks
