@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::chunk::{SpeechChunk, SpeechChunker};
 use crate::fa_text::expand;
 use crate::lang::Lang;
-use crate::latin_fa::{Persianized, persianize};
+use crate::latin_fa::{Persianized, for_speech};
 use crate::normalize::{NormalizeOptions, normalize};
 use crate::pronounce::Pronunciations;
 use crate::sanitize::{SanitizerOptions, sanitize};
@@ -106,7 +106,7 @@ pub fn spoken_text(
             }
         }
         Lang::Persian => {
-            let mut result = persianize(&expand(&pronunciations.apply_persian(chunk_text)));
+            let mut result = for_speech(&expand(&pronunciations.apply_persian(chunk_text)));
             // In a bilingual reading a conjunction can be the very last
             // word before a quote. Cue the pause without altering display text.
             if result.text.ends_with(" با") || result.text.ends_with(" و") {
@@ -156,7 +156,11 @@ mod tests {
             ("پرواز ATL to FLL", "پرواز آتلانتا تا فورت لاتِردِیل"),
             ("December 28th", "28 دیسِمبِر"),
         ] {
-            assert_eq!(persianize(&expand(raw)).text, expected, "{raw}");
+            assert_eq!(
+                crate::latin_fa::persianize(&expand(raw)).text,
+                expected,
+                "{raw}"
+            );
         }
     }
 

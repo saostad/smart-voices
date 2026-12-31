@@ -88,7 +88,8 @@ def pack(lib, commit, out):
         raise ValueError("Missing Android library")
     out.mkdir(parents=True, exist_ok=True)
     files = {name: DATA / name for name in ("artists.tsv", "context.json", "marked.tsv",
-                                            "phrases.tsv", "speech.json", "models.json")}
+                                            "phrases.tsv", "speech.json", "models.json",
+                                            "english-fa.bin", "cmudict-LICENSE")}
     files["libdorna.so"] = lib
     files["context.json"] = train(out / "train")
     engine = revision(files["context.json"])

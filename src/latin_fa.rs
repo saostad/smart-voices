@@ -1,9 +1,8 @@
 //! Latin words inside Persian text, converted to Persian spelling so the
 //! Persian voice reads them instead of dropping them.
 //!
-//! Pure: no I/O, no model. The word list is `assets/latin_fa.tsv`,
-//! embedded at compile time; words it does not cover are spelled with
-//! letter names or with approximate spelling rules.
+//! Product spellings take priority over the indexed CMUdict readings.
+//! Both ship with the offline reader. See training/english/lexicon.py.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -40,6 +39,37 @@ fn word_list() -> &'static HashMap<String, String> {
     })
 }
 
+// Count, absolute offsets, and sorted ASCII-tab-UTF8 entries. Search the
+// embedded bytes directly, keeping the large dictionary out of the heap.
+const ENGLISH: &[u8] = include_bytes!("../assets/persian/english-fa.bin");
+
+fn index_at(i: usize) -> usize {
+    let chunk = &ENGLISH[i * 4..][..4];
+    u32::from_le_bytes(chunk.try_into().expect("four bytes per offset")) as usize
+}
+
+fn entry(i: usize) -> (&'static str, &'static str) {
+    str::from_utf8(&ENGLISH[index_at(i + 1)..index_at(i + 2)])
+        .expect("valid English pronunciation record")
+        .split_once('\t')
+        .expect("reading after tab")
+}
+
+fn english(key: &str) -> Option<&'static str> {
+    let mut low = 0;
+    let mut high = index_at(0);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let (word, reading) = entry(mid);
+        match key.cmp(word) {
+            std::cmp::Ordering::Less => high = mid,
+            std::cmp::Ordering::Greater => low = mid + 1,
+            std::cmp::Ordering::Equal => return Some(reading),
+        }
+    }
+    None
+}
+
 /// Map from the Persian spelling (second TSV column) to its exact
 /// phonemes (third column), in the v2 model's alphabet. A row whose
 /// phonemes column is empty has no override (the pronunciation model
@@ -66,25 +96,25 @@ pub(crate) fn phoneme_overrides() -> &'static HashMap<String, String> {
 
 fn letter_name(c: char) -> Option<&'static str> {
     Some(match c.to_ascii_uppercase() {
-        'A' => "ای",
+        'A' => "اِی",
         'B' => "بی",
         'C' => "سی",
         'D' => "دی",
         'E' => "ای",
-        'F' => "اف",
+        'F' => "اِف",
         'G' => "جی",
-        'H' => "اچ",
+        'H' => "اِیچ",
         'I' => "آی",
-        'J' => "جی",
+        'J' => "جِی",
         'K' => "کی",
-        'L' => "ال",
-        'M' => "ام",
-        'N' => "ان",
+        'L' => "اِل",
+        'M' => "اِم",
+        'N' => "اِن",
         'O' => "او",
         'P' => "پی",
         'Q' => "کیو",
         'R' => "آر",
-        'S' => "اس",
+        'S' => "اِس",
         'T' => "تی",
         'U' => "یو",
         'V' => "وی",
@@ -151,14 +181,46 @@ fn convert_part(part: &str) -> (String, bool) {
     if is_letter_spelled(part) {
         return (spell_letters(part), false);
     }
-    (spell_by_rules(&part.to_lowercase()), true)
+    let key = part.to_ascii_lowercase();
+    if let Some(reading) = english(&key) {
+        return (reading.to_owned(), false);
+    }
+    (spell_by_rules(&key), true)
 }
 
 /// Convert one token, first match wins: the word list for the whole
 /// token, otherwise its parts joined with ZWNJ.
 fn convert_token(token: &str, approximated: &mut Vec<String>) -> String {
-    if let Some(persian) = word_list().get(&token.to_lowercase()) {
+    let key = token.to_ascii_lowercase();
+    if token.contains('\'') {
+        if let Some(reading) = english(&key) {
+            return reading.to_owned();
+        }
+        let plain = token.replace('\'', "");
+        if let Some(spelling) = word_list().get(&plain.to_ascii_lowercase()) {
+            return spelling.clone();
+        }
+        if let Some(base) = token.strip_suffix("'s")
+            && !base.contains('\'')
+        {
+            return format!("{}ز", convert_token(base, approximated));
+        }
+        return convert_token(&plain, approximated);
+    }
+    if token == "US" {
+        return "یو اِس".into();
+    }
+    if token == "it" || token == "It" {
+        return "اِت".into();
+    }
+    if let Some(persian) = word_list().get(&key) {
         return persian.clone();
+    }
+    if let Some(base) = token.strip_suffix('s')
+        && base.len() > 1
+        && base.bytes().all(|c| c.is_ascii_uppercase())
+    {
+        return format!("{}ز", convert_part(base).0);
     }
     let parts = split_parts(token);
     let mut used_rules = false;
@@ -207,7 +269,9 @@ fn notation(text: &str) -> String {
     });
     static SLUG: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(^|[\s(])(/[-a-zA-Z0-9_]+/)").unwrap());
-    let slugs = SLUG.replace_all(text, |m: &Captures<'_>| {
+    static WIFI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bwi[-‑‐]fi\b").unwrap());
+    let text = WIFI.replace_all(text, "WiFi");
+    let slugs = SLUG.replace_all(&text, |m: &Captures<'_>| {
         format!(
             "{}اِسلَش {} اِسلَش",
             &m[1],
@@ -236,6 +300,20 @@ fn notation(text: &str) -> String {
 /// else is copied as is.
 #[must_use]
 pub fn persianize(text: &str) -> Persianized {
+    convert(text, false)
+}
+
+/// A nonbreaking space inside the spoken form records a continuous English
+/// phrase until Ravi has decided where to supply Persian linking vowels.
+pub(crate) fn for_speech(text: &str) -> Persianized {
+    if text.contains('\u{a0}') {
+        convert(&text.replace('\u{a0}', " "), true)
+    } else {
+        convert(text, true)
+    }
+}
+
+fn convert(text: &str, speech: bool) -> Persianized {
     let prepared = if text.contains(|c: char| c.is_ascii_alphabetic()) {
         notation(text)
     } else {
@@ -259,8 +337,7 @@ pub fn persianize(text: &str) -> Persianized {
                         .get(index + 1)
                         .is_some_and(|c| c.is_ascii_alphabetic())
                 {
-                    // An apostrophe between two letters belongs to the
-                    // token and is dropped.
+                    token.push('\'');
                     index += 1;
                 } else {
                     break;
@@ -270,7 +347,24 @@ pub fn persianize(text: &str) -> Persianized {
                 || chars[index..].starts_with(&[' ', 'د', 'ا', 'ت', ' '])
                 || chars.get(index) == Some(&'_');
             let spoken = if name { identifier(&token) } else { None };
-            result.push_str(&spoken.unwrap_or_else(|| convert_token(&token, &mut approximated)));
+            let converted = spoken.unwrap_or_else(|| convert_token(&token, &mut approximated));
+            result.push_str(&converted);
+            if speech {
+                let mut next = index;
+                while matches!(chars.get(next), Some(' ' | '\t')) {
+                    next += 1;
+                }
+                // Keep compounds like text-to-speech together, but leave
+                // numeric ranges, paths and punctuation to their own rules.
+                if matches!(chars.get(index), Some('-' | '‐' | '‑')) {
+                    next += 1;
+                }
+                if next > index && chars.get(next).is_some_and(char::is_ascii_alphabetic) {
+                    result.push('\u{a0}');
+                    index = next;
+                    continue;
+                }
+            }
             if chars
                 .get(index)
                 .is_some_and(|&c| is_arabic_script(c) && c.is_alphabetic())
@@ -511,10 +605,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn indexed_dictionary_is_sorted_and_includes_the_license() {
+        let n = index_at(0);
+        assert_eq!(n, 124_075);
+        let mut previous = "";
+        for i in 0..n {
+            let (word, reading) = entry(i);
+            assert!(word > previous && word.is_ascii());
+            assert!(!reading.is_empty() && reading.chars().all(is_arabic_script));
+            previous = word;
+        }
+        assert!(ENGLISH.ends_with(include_bytes!("../assets/persian/cmudict-LICENSE")));
+    }
+
+    #[test]
+    fn only_english_phrases_get_a_protected_boundary() {
+        for (text, expected) in [
+            ("با Battery Life بخوان", "با باتری\u{a0}لایف بخوان"),
+            ("یک APIها و APIs", "یک ای‌پی‌آی‌ها و ای‌پی‌آیز"),
+            ("Text-to-Speech", "تِکْست\u{a0}تُو\u{a0}اِسپیچ"),
+            ("it، IT", "اِت، آی‌تی"),
+            ("Wi‑Fi", "وای‌فای"),
+            ("we’re", "ویر"),
+            ("خانه\u{a0}من", "خانه من"),
+            ("AI، PDF", "ای‌آی، پی‌دی‌اف"),
+            ("history", "هِستِری"),
+            ("natural", "نَچِرَل"),
+        ] {
+            let out = for_speech(text);
+            assert_eq!(out.text, expected, "{text}");
+            assert!(out.approximated.is_empty());
+        }
+    }
+
+    #[test]
+    fn use_sounds_instead_of_guessing_from_silent_letters() {
+        for (word, reading) in [
+            ("Queue", "کیو"),
+            ("island", "آیلَند"),
+            ("receipt", "رِسیت"),
+            ("knee", "نی"),
+            ("enough", "اِناف"),
+            ("Wi-Fi", "وای‌فای"),
+            ("Settings", "سِتینگْز"),
+            ("Life", "لایف"),
+            ("music", "میوزیک"),
+        ] {
+            let out = persianize(word);
+            assert_eq!(out.text, reading, "{word}");
+            assert!(out.approximated.is_empty(), "{word}");
+        }
+    }
+
+    #[test]
     fn financial_terms_identifiers_and_paths_in_persian() {
         for (src, expected) in [
             ("نرخ Prime و HELOC", "نرخ پِرایم و هیلاک"),
-            ("J&F / Home Equity Loan", "جی اَند اف یا هوم اِکوئیتی لُون"),
+            ("J&F / Home Equity Loan", "جِی اَند اِف یا هوم اِکوئیتی لُون"),
             ("کد XAU، Q1", "کد ایکس اِی یو، کیو وان"),
             ("@goldmarket_llc", "اَت گُلد مارکت آندرلاین اِل اِل سی"),
             ("tools/demo-studio", "تولز اِسلَش دِمو دَش استودیو"),
@@ -577,9 +724,12 @@ mod tests {
         assert!(skipped.skipped, "{skipped:?}");
 
         // A word-list word is not approximated; a rules word is, once.
-        let mixed = persianize("code cluster cluster");
-        assert_eq!(mixed.text, "کد کلاستر کلاستر");
-        assert_eq!(mixed.approximated, vec!["cluster".to_string()]);
+        let mixed = persianize("code clusternovax clusternovax");
+        assert_eq!(
+            mixed.text,
+            format!("کد {0} {0}", spell_by_rules("clusternovax"))
+        );
+        assert_eq!(mixed.approximated, vec!["clusternovax".to_string()]);
     }
 
     #[test]

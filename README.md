@@ -137,8 +137,14 @@ The `Settings` submenu holds everything customizable:
     that directory. Each connection takes one UTF-8 JSON line with
     pronunciation `lines`, `speed` and a `radio` flag. It returns a little-endian
     u64 byte count and mono float32 little-endian PCM at 24 kHz.
-    English words inside Persian text are read with Persian pronunciation.
-    Unknown words are approximated, and a notice says so.
+    English words in Persian sentences stay with the selected Persian voice.
+    The reader checks its pronunciation list, then looks up English sounds
+    in 124,075 offline [CMUdict](https://github.com/cmusphinx/cmudict/tree/74790861f652b15e4ac49015a90074ad62a27690) entries.
+    Ravi and Ravi Mini keep English phrases together during ezafe prediction.
+    The voice can still have a Persian accent or choose a different reading
+    of a word with multiple meanings. Unlisted words use a spelling rule and
+    a notice identifies the approximation. See the [CMUdict license](assets/persian/cmudict-LICENSE)
+    and [reproducible dictionary build](training/english/lexicon.py).
     To fix a word, open `Edit Pronunciations…` and add it with its Persian spelling.
   - `Compare Clipboard (MP3)` appears when the models folder contains trusted,
     single-voice Pocket v2 `.onnx` files in `pocket-previews/`. Restart after

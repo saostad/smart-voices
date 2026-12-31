@@ -217,7 +217,8 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
                 .replace('٫', ".")
                 .replace(['٪', '%'], " درصد "),
         );
-        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Keep the nonbreaking spaces that protect an embedded English phrase.
+        let words = words.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
         END.replace_all(&words, "$1").into_owned()
     } else {
         raw.into_owned()

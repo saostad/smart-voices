@@ -352,7 +352,13 @@ pub(crate) fn pokka_text(
     ravi: Option<&ravi::Reader>,
     settings: &crate::pocket::settings::PocketSettings,
 ) -> Result<String, String> {
-    let text = crate::latin_fa::persianize(text).text;
+    let converted;
+    let text = if text.bytes().any(|c| c.is_ascii_alphabetic()) {
+        converted = crate::latin_fa::for_speech(text).text;
+        &converted
+    } else {
+        text
+    };
     let mut rendered = String::new();
     with_dictionary(|req| -> Result<(), String> {
         for clause in text.split_inclusive(['،', '؛', ':', ',', '.', '!', '؟', '?', '\n']) {
@@ -404,7 +410,16 @@ pub(crate) fn pokka_text(
                 let family = !word.chars().any(diacritic)
                     && !word.ends_with('ه')
                     && ravi.is_some_and(|r| r.family_link(&keys, i));
-                if can_change && contextual && (family || decision.is_some_and(|d| d.link)) {
+                // A foreign phrase keeps its consonant endings. Without
+                // this cue Ravi can still *say* an unwritten ezafe.
+                if can_change && contextual && tail.starts_with('\u{a0}') {
+                    rendered.push_str(written);
+                    if written.ends_with(is_persian_letter)
+                        && !written.ends_with(['ا', 'ی', 'و', 'ه'])
+                    {
+                        rendered.push('ْ');
+                    }
+                } else if can_change && contextual && (family || decision.is_some_and(|d| d.link)) {
                     rendered.push_str(&ravi::context::linked(&clean[i], written));
                 } else if !contextual && family && choices[i].is_none() && replacement.is_none() {
                     rendered.push_str(&part.replacen(word, &format!("{word}ِ"), 1));
@@ -428,7 +443,7 @@ pub(crate) fn pokka_text(
         Ok(())
     })
     .map_err(|e| e.to_string())??;
-    Ok(rendered)
+    Ok(rendered.replace('\u{a0}', " "))
 }
 
 fn diacritic(c: char) -> bool {
