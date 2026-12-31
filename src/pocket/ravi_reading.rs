@@ -86,6 +86,62 @@ fn ports(text: &str) -> std::borrow::Cow<'_, str> {
     })
 }
 
+// A separated plural suffix belongs to its stem. If it reaches the
+// boundary classifier as a second word, "خانه های" can become "خانه‌ی های".
+fn join_plurals(text: &str) -> std::borrow::Cow<'_, str> {
+    static PLURAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b([\p{Arabic}‌َُِّْ]+)[ \t]+(ها(?:ی(?:ی|م|ت|ش|مان|تان|شان)?)?)\b")
+            .expect("valid Persian plural suffixes")
+    });
+    PLURAL.replace_all(text, |m: &Captures<'_>| {
+        let stem = &m[1];
+        if !stem.ends_with(crate::pocket::normalize_fa::is_persian_letter)
+            || matches!(
+                stem,
+                "ها" | "های" | "و" | "با" | "در" | "از" | "به" | "که" | "یا" | "را"
+            )
+        {
+            return m[0].to_owned();
+        }
+        format!("{stem}‌{}", &m[2])
+    })
+}
+
+// Unpunctuated news often runs an attribution straight into its subject.
+// Limit the pause to known outlets at a sentence opening. An adjoining
+// preposition or conjunction can still belong to the attribution.
+fn news_source(text: &str) -> std::borrow::Cow<'_, str> {
+    static SOURCE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)(^|[.!؟][ \t]+)به گزارشِ? (بلومبرگ|رویترز|ایرنا|ایسنا|ایلنا|آسوشیتدپرس|یورونیوز)\b")
+            .expect("valid news attribution")
+    });
+    SOURCE.replace_all(text, |m: &Captures<'_>| {
+        let tail = &text[m.get(0).unwrap().end()..];
+        let next = tail.trim_start_matches([' ', '\t']);
+        let pause = next.starts_with(crate::pocket::normalize_fa::is_persian_letter)
+            && !matches!(
+                next.split_whitespace().next(),
+                Some(
+                    "و" | "از"
+                        | "در"
+                        | "که"
+                        | "برای"
+                        | "به"
+                        | "درباره"
+                        | "درباره‌ی"
+                        | "را"
+                        | "اشاره"
+                )
+            );
+        format!(
+            "{}به گزارشِ {}{}",
+            &m[1],
+            &m[2],
+            if pause { "،" } else { "" }
+        )
+    })
+}
+
 // Keep spelling, punctuation and explicit short vowels. The phone and desktop
 // may deliver the two sides of a full stop in separate synthesis requests.
 pub(super) fn prepare(input: &str, mini: bool) -> String {
@@ -138,6 +194,8 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
     static WARN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\bهشدار\s+((?:ن?می‌?)?(?:داد|ده|داده|دهم|دهد|دهیم|دهید|دهند|دادم|دادی|دادیم|دادید|دادند|دادن)|بدهد|بدهند|بدهید|را|رو)\b").unwrap()
     });
+    let input = join_plurals(&input);
+    let input = news_source(&input);
     let input = WARN.replace_all(&input, "هُشدار $1");
     let input = crate::pocket::normalize_fa::ravi_cues(&input);
     let raw: String = input.chars().map(fold_digit).collect();
@@ -179,7 +237,11 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
         .replace("ساعتِ دوِ ", "ساعتِ دو ")
         .replace("بعدازظهر", "بعد از ظهر");
     text = if mini {
-        text.replace("بعد از ظهر", "بَعْد از ظُهر")
+        // Mini can drop the ر when this plural starts a new phrase.
+        static FORCES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bنیروهای\b").unwrap());
+        FORCES
+            .replace_all(&text, "نیرو‌های")
+            .replace("بعد از ظهر", "بَعْد از ظُهر")
     } else {
         text.replace("ساعتِ دو بعد از ظهر", "ساعتِ دو بَعد از ظهر")
     }
@@ -367,6 +429,47 @@ mod tests {
         assert_eq!(shorter("یک"), None);
         assert_eq!(shorter("یک ..."), None);
         assert_eq!(shorter("قیمتِ طلا و نقره"), Some(("قیمتِ طلا", "و نقره")));
+    }
+
+    #[test]
+    fn detached_suffixes_and_report_sources_are_not_extra_noun_phrases() {
+        let lead = "به گزارش بلومبرگ نیروهای آمریکایی";
+        assert_eq!(prepare(lead, true), "به گزارشِ بلومبرگ، نیرو‌های آمریکایی");
+        assert_eq!(prepare(lead, false), "به گزارشِ بلومبرگ، نیروهای آمریکایی");
+        assert_eq!(prepare("نیروهای امداد", false), "نیروهای امداد");
+        assert_eq!(prepare("نیرُوهای امداد", true), "نیرُوهای امداد");
+        for (text, expected) in [
+            (
+                "محموله های خود را منتقل کنند.",
+                "محموله‌های خود را منتقل کنند.",
+            ),
+            ("گُل ها و خانه هایشان", "گُل‌ها و خانه‌هایشان"),
+            ("نام    هایی که", "نام‌هایی که"),
+            ("تیم‌ها و فایل‌های من", "تیم‌ها و فایل‌های من"),
+            ("نام ها، ها؟", "نام‌ها، ها؟"),
+            ("مراحل دویدن", "مَراحل دویدن"),
+            ("از بنادر این کشور گذشت", "از بَنادِرِ این کشور گذشت"),
+            ("دوربین روشن فریم‌ریت", "دوربین روشن، فْرِیْم‌رِیْت"),
+            ("با های و هوی", "با های و هوی"),
+            ("های های گریه کرد", "های های گریه کرد"),
+            ("خبر\nهای", "خبر\nهای"),
+            ("الگوی هایپرمارکت", "الگوی هایپرمارکت"),
+            ("به گزارش رویترز، امروز", "به گزارشِ رویترز، امروز"),
+            ("به گزارش ایرنا و ایسنا", "به گزارشِ ایرنا و ایسنا"),
+            (
+                "او به گزارش ماهانه اشاره کرد.",
+                "او به گزارش ماهانه اشاره کرد.",
+            ),
+            (
+                "به گزارش بلومبرگ از بازار نگاه کن.",
+                "به گزارشِ بلومبرگ از بازار نگاه کن.",
+            ),
+        ] {
+            for mini in [false, true] {
+                assert_eq!(prepare(text, mini), expected, "{text}");
+                assert_eq!(prepare(expected, mini), expected, "{expected}");
+            }
+        }
     }
 
     #[test]

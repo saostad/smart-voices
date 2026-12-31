@@ -182,6 +182,7 @@ fn eligible(word: &str, next: &str) -> bool {
     !word.is_empty()
         && !next.is_empty()
         && !SPEC.negative.contains(word)
+        && !matches!((word, next), ("فریم", "ریت") | ("های", "های"))
         && !word.ends_with("‌ی")
         && !word.ends_with("های")
         && !matches!(
@@ -225,6 +226,24 @@ pub(crate) fn separate(words: &[&str], decisions: &[Decision], i: usize) -> bool
     let Some(next) = words.get(i + 1) else {
         return false;
     };
+    // Only split the location from the next object if the context model
+    // also rejects a link ("از ایران، بنادر این کشور را ..."). Keep
+    // "بخشی از منابعِ آبِ این کشور را" together.
+    if i > 0
+        && words[i - 1] == "از"
+        && matches!(
+            &words[i + 1..],
+            [
+                _,
+                "این" | "آن",
+                "کشور" | "منطقه" | "شهر" | "استان",
+                "را",
+                ..
+            ]
+        )
+    {
+        return true;
+    }
     let previous_link = i > 0 && decisions[i - 1].link;
     let next_link = decisions[i + 1].link;
     // A subject followed by a separate object is a common false link.
@@ -315,6 +334,8 @@ mod tests {
         ] {
             assert!(!eligible("کتاب", next));
         }
+        assert!(!eligible("فریم", "ریت"));
+        assert!(eligible("فریم", "بعدی"));
         let words = ["کتاب", "خواندنی"];
         assert_eq!(boundary(&words, 0, 0.91, 0.94), (false, false));
         assert_eq!(boundary(&words, 0, 0.91, 0.90), (true, false));
@@ -336,6 +357,17 @@ mod tests {
             separate: true,
             ..Default::default()
         };
+        let spatial = ["از", "ایران", "بنادر", "این", "کشور", "را"];
+        let mut boundaries = vec![Decision::default(); spatial.len()];
+        boundaries[1] = no.clone();
+        assert!(separate(&spatial, &boundaries, 1));
+        boundaries[1] = yes.clone();
+        assert!(!separate(
+            &["از", "منابع", "آب", "این", "کشور", "را"],
+            &boundaries,
+            1
+        ));
+        assert!(!eligible("ممیز", "هفت"));
         let links = [
             yes.clone(),
             no,
