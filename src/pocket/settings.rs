@@ -32,6 +32,7 @@ pub struct PocketSettings {
     pub noise_floor_db: f64,
     pub presence_db: f64,
     // Pokka Ravi reader. The radio has its own independent review and mix.
+    pub ravi_ezafe_confidence: usize,
     pub ravi_advice_pause_ms: usize,
     pub ravi_pitch_hz: usize,
     pub ravi_pitch_ms: usize,
@@ -83,6 +84,7 @@ impl Default for PocketSettings {
             noise_db: 8.0,
             noise_floor_db: -34.0,
             presence_db: 2.5,
+            ravi_ezafe_confidence: 94,
             ravi_advice_pause_ms: 360,
             ravi_pitch_hz: 180,
             ravi_pitch_ms: 800,
@@ -145,6 +147,7 @@ impl PocketSettings {
             }
         }
         for (key, value, low, high) in [
+            ("ravi_ezafe_confidence", self.ravi_ezafe_confidence, 80, 99),
             ("ravi_advice_pause_ms", self.ravi_advice_pause_ms, 100, 700),
             ("ravi_pitch_hz", self.ravi_pitch_hz, 110, 320),
             ("ravi_pitch_ms", self.ravi_pitch_ms, 300, 3000),
@@ -215,6 +218,16 @@ mod tests {
         crate::cli::set(&mut settings, key, "24").unwrap();
         assert_eq!(crate::cli::values(&settings).unwrap()[key], 24);
         assert!(crate::cli::set(&mut settings, "pocket.speech_timeout_seconds", "0").is_err());
+    }
+
+    #[test]
+    fn ravi_link_confidence_is_bounded() {
+        let mut s = PocketSettings::default();
+        assert_eq!(s.ravi_ezafe_confidence, 94);
+        for v in [79, 100] {
+            s.ravi_ezafe_confidence = v;
+            assert!(s.validate().unwrap_err().contains("ravi_ezafe_confidence"));
+        }
     }
 
     #[test]

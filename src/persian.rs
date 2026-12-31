@@ -350,6 +350,7 @@ pub(crate) fn pokka_text(
     profile: &crate::pocket::speech::Profile,
     spellings: &HashMap<String, String>,
     ravi: Option<&ravi::Reader>,
+    settings: &crate::pocket::settings::PocketSettings,
 ) -> Result<String, String> {
     let text = crate::latin_fa::persianize(text).text;
     let mut rendered = String::new();
@@ -363,46 +364,63 @@ pub(crate) fn pokka_text(
             let clean: Vec<_> = words.iter().map(|s| basic(s)).collect();
             let keys: Vec<_> = clean.iter().map(String::as_str).collect();
             let choices = hints(req, &keys);
-            let readings = ravi.map(|r| r.predict(&keys)).transpose()?;
+            let contextual = req.profile != "radio" && ravi.is_some();
+            let confidence = contextual.then_some(settings.ravi_ezafe_confidence as f32 / 100.);
+            let readings = ravi.map(|r| r.predict(&keys, confidence)).transpose()?;
             let mut tail = clause;
             for (i, part) in parts.iter().enumerate() {
                 let (space, rest) = tail.split_once(part).expect("word came from this clause");
                 rendered.push_str(space);
                 tail = rest;
                 let word = words[i];
-                let ph = choices[i]
-                    .clone()
-                    .or_else(|| profile.reading(word))
-                    .or_else(|| {
-                        readings
-                            .as_ref()?
-                            .get(i)?
-                            .clone()
-                            .filter(|v| spellings.contains_key(v))
-                    });
-                let replacement = ph.as_ref().and_then(|v| {
+                let decision = readings.as_ref().map(|r| &r[i]);
+                let ph = choices[i].clone().or_else(|| profile.reading(word));
+                let replacement = if let Some(v) = ph.as_ref() {
                     spellings.get(v).map(String::as_str).or_else(|| {
                         MARKED
                             .iter()
-                            .find(|(spelling, p)| *p == v && basic(spelling) == word)
+                            .find(|(w, p)| *p == v && basic(w) == word)
                             .map(|p| p.0)
                     })
-                });
-                if let Some(v) = replacement.filter(|v| {
-                    !word.is_empty()
-                        && !word.chars().any(diacritic)
-                        && basic(v).replace('و', "") == word.replace('و', "")
-                }) {
-                    rendered.push_str(&part.replacen(word, v, 1));
-                } else if !word.is_empty()
-                    && choices[i].is_none()
-                    && !word.chars().any(diacritic)
-                    && !word.ends_with('ه')
-                    && ravi.is_some_and(|r| r.family_link(&keys, i))
-                {
-                    rendered.push_str(&part.replacen(word, &format!("{word}ِ"), 1));
+                } else if let Some(v) = decision.and_then(|d| d.phone.as_deref()) {
+                    spellings.get(v).map(String::as_str).or_else(|| {
+                        if contextual {
+                            ravi::context::alternative(word, v)
+                        } else {
+                            None
+                        }
+                    })
                 } else {
-                    rendered.push_str(part)
+                    decision.and_then(|d| d.spelling)
+                };
+                let written = replacement
+                    .filter(|v| {
+                        !word.is_empty()
+                            && !word.chars().any(diacritic)
+                            && basic(v).replace('و', "") == word.replace('و', "")
+                    })
+                    .unwrap_or(word);
+                let can_change = !word.is_empty() && ph.is_none() && *part == word;
+                let family = !word.chars().any(diacritic)
+                    && !word.ends_with('ه')
+                    && ravi.is_some_and(|r| r.family_link(&keys, i));
+                if can_change && contextual && (family || decision.is_some_and(|d| d.link)) {
+                    rendered.push_str(&ravi::context::linked(&clean[i], written));
+                } else if !contextual && family && choices[i].is_none() && replacement.is_none() {
+                    rendered.push_str(&part.replacen(word, &format!("{word}ِ"), 1));
+                } else if can_change
+                    && !word.chars().any(diacritic)
+                    && contextual
+                    && readings
+                        .as_ref()
+                        .is_some_and(|r| ravi::context::separate(&keys, r, i))
+                {
+                    rendered.push_str(written);
+                    rendered.push('،');
+                } else if written != word {
+                    rendered.push_str(&part.replacen(word, written, 1));
+                } else {
+                    rendered.push_str(part);
                 }
             }
             rendered.push_str(tail);

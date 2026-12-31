@@ -134,7 +134,12 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
             )
         }
     });
-    let input = crate::pocket::normalize_fa::reading_cues(&input);
+    // A light-verb construction ("هشدار داد") is not a noun phrase.
+    static WARN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\bهشدار\s+((?:ن?می‌?)?(?:داد|ده|داده|دهم|دهد|دهیم|دهید|دهند|دادم|دادی|دادیم|دادید|دادند|دادن)|بدهد|بدهند|بدهید|را|رو)\b").unwrap()
+    });
+    let input = WARN.replace_all(&input, "هُشدار $1");
+    let input = crate::pocket::normalize_fa::ravi_cues(&input);
     let raw: String = input.chars().map(fold_digit).collect();
     let raw = calendar_dates(&raw);
     let mut text = if raw.contains(|c: char| c.is_ascii_digit()) {
@@ -186,7 +191,7 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
     text = text
         .replace("دمای آتلانتا، ", "دمای آتلانتا ")
         .replace("دما نُهْ درجه", "دما، نُهْ درجه")
-        .replace("هشدار ", "هشدارِ ")
+        .replace("هشدار سیل", "هشدارِ سیل")
         .replace("صادر شده، از جاده‌های", "صادر شده. از جاده‌های")
         .replace("برقرار است، از جاده‌های", "برقرار است. از جاده‌های");
     let text = ARTIST
@@ -311,6 +316,29 @@ pub(super) fn pitch_outlier(pcm: &[f32], rate: usize, s: &PocketSettings) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn warning_verbs_and_time_adverbs_do_not_force_a_link() {
+        for text in [
+            "هشدار داد",
+            "هشدار می‌دهد",
+            "هشدار دادند",
+            "هشدار داده بود",
+            "هشدار را بخوان",
+        ] {
+            let result = prepare(text, false);
+            assert_eq!(result, text.replacen("هشدار", "هُشدار", 1));
+            assert_eq!(prepare(&result, false), result);
+        }
+        for text in [
+            "قیمت امروز تغییر کرد",
+            "هشدارِ تو",
+            "هُشدارِ سیل",
+            "هشدار، سپس توضیح",
+        ] {
+            assert_eq!(prepare(text, false), text);
+        }
+    }
+
     #[test]
     fn rate_asides_end_before_an_unrelated_clause() {
         let spoken = prepare("وام (الان ۷.۲۱٪)، سپس بازار را بررسی کن.", false);

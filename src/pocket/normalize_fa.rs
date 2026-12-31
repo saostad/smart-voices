@@ -343,7 +343,7 @@ fn heading(text: &str) -> std::borrow::Cow<'_, str> {
 
 /// A link is only supplied for familiar noun pairs. Explicit marks and
 /// standalone uses such as "قیمت تغییر کرد" pass through.
-fn noun_links(text: &str) -> String {
+fn noun_links(text: &str, contextual: bool) -> String {
     use regex::Regex;
     use std::sync::LazyLock;
     static N: LazyLock<Regex> = LazyLock::new(|| {
@@ -359,6 +359,7 @@ fn noun_links(text: &str) -> String {
             .unwrap_or_default()
             .trim_end_matches(['،', '؛', ':', '.', '؟', '»']);
         match (&m[1], next) {
+            ("قیمت" | "راهنمای", "امروز") if contextual => &m[0],
             ("نبض", "بازار" | "نرخ") => "نَبضِ",
             ("قیمت", "طلا" | "نقره" | "اسپات" | "دلار" | "امروز" | "مسکن") => {
                 "قیمتِ"
@@ -448,7 +449,7 @@ fn measurements(text: &str, tenths: bool) -> String {
     .into_owned()
 }
 
-fn technical_readings(text: &str) -> String {
+fn technical_readings(text: &str, contextual: bool) -> String {
     use regex::{Captures, Regex};
     use std::sync::LazyLock;
     static TERMS: LazyLock<Regex> = LazyLock::new(|| {
@@ -492,7 +493,8 @@ fn technical_readings(text: &str) -> String {
                 .and_then(|t| t.split_whitespace().next())
                 .unwrap_or_default();
             match (&m[1], next) {
-                ("ویس", "امروز" | "ایمیل" | "کلاینت‌ها") => "وُیسِ",
+                ("ویس", "امروز") if !contextual => "وُیسِ",
+                ("ویس", "ایمیل" | "کلاینت‌ها") => "وُیسِ",
                 ("ویس", _) => "وُیس",
                 ("هرتز", _) => "هِرتْز",
                 ("فریم‌ریت", _) => "فریم رِیت",
@@ -524,13 +526,13 @@ pub(crate) fn pocket_reading_cues(text: &str) -> String {
     with_reading_cues(text, true)
 }
 
-pub(crate) fn reading_cues(text: &str) -> String {
+pub(crate) fn ravi_cues(text: &str) -> String {
     with_reading_cues(text, false)
 }
 
 /// Parentheses are spoken as clause boundaries. Keep what is inside, including
 /// nested asides. A closing bracket after a question must not start a new take.
-fn with_reading_cues(text: &str, tenths: bool) -> String {
+fn with_reading_cues(text: &str, pocket: bool) -> String {
     use regex::Regex;
     use std::sync::LazyLock;
     static BRACKETS: LazyLock<Regex> =
@@ -539,10 +541,10 @@ fn with_reading_cues(text: &str, tenths: bool) -> String {
     static AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([؛:؟?!.])\s*[,،]").unwrap());
     static ADD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)\+\s+").unwrap());
     let text = decimal_percent(text);
-    let text = measurements(&text, tenths);
-    let text = technical_readings(&text);
+    let text = measurements(&text, pocket);
+    let text = technical_readings(&text, !pocket);
     let text = heading(&text);
-    let text = noun_links(&text);
+    let text = noun_links(&text, !pocket);
     if !text.contains(['(', ')', '[', ']', '（', '）', '+', '»']) {
         return text;
     }
@@ -703,6 +705,7 @@ fn fold(text: &str, keep_marks: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::ravi_cues as reading_cues;
     use super::*;
 
     #[test]
@@ -734,7 +737,7 @@ mod tests {
             ("لینت مزاج", "لینت مزاج"),
             ("شیدر یو وی رِکت", "شِیْدِر یو وی رِکْت"),
             ("۶۰ هرتز", "۶۰ هِرتْز"),
-            ("ویس امروز و نویسنده", "وُیسِ امروز و نویسنده"),
+            ("ویس ایمیل و نویسنده", "وُیسِ ایمیل و نویسنده"),
             ("در نمونه امروز", "در نمونه‌ی امروز"),
             ("هرتز و هِرتز", "هِرتْز و هِرتز"),
             ("تست‌ها و لنت: همه", "تِست‌ها و لینْت، همه"),

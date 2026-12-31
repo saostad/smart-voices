@@ -203,8 +203,13 @@ Set a binding to `""` in `settings.toml` to disable it.
 Run `smart-voices persian-phones` with UTF-8 text on standard input to inspect
 Persian pronunciations without speaking. Each input line produces one JSON
 record with the engine core ID, dictionary revision and ordered phonemes.
-Use `--radio` to include radio-specific dictionary entries. Shared corrections
-live in `assets/persian/speech.json` for individual words (increase the profile
+Use `--radio` to include radio-specific dictionary entries. With the private
+Ravi pack installed, use `smart-voices persian-phones --ravi` to see the
+actual written prompts sent to Ravi, one JSON record per line. The `written`
+field includes inferred ezafe, short vowels and phrase boundaries. A prompt
+is a pronunciation aid. Verify the resulting audio before judging a reading.
+
+Shared corrections live in `assets/persian/speech.json` for individual words (increase the profile
 version) and `assets/persian/phrases.tsv` for context-specific readings.
 Private dictionary entries stay on this computer.
 
@@ -388,6 +393,7 @@ The private Pokka Ravi reader uses these additional `[pocket]` settings in Smart
 
 | Key | Default | Meaning |
 |---|---|---|
+| `ravi_ezafe_confidence` | 94 | Minimum score (%) for predicted ezafe links, 80–99. Higher values give fewer automatic links. Written marks and fixed phrases take priority. |
 | `ravi_advice_pause_ms` | 360 | Gap after a warning, in milliseconds (100–700) |
 | `ravi_pitch_hz` | 180 | Maximum sustained median pitch (110–320 Hz) |
 | `ravi_pitch_ms` | 800 | Pitch analysis window (300–3000 ms) |

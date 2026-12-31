@@ -24,7 +24,7 @@ pub const CONTROL_COMMANDS: &[&str] = &[
 pub const HELP: &str = r#"Usage:
   smart-voices                         Start tray app
   smart-voices --version               Print package version
-  smart-voices persian-phones [--radio]  Inspect one Persian line per stdin line as JSON
+  smart-voices persian-phones [--radio | --ravi]  Inspect one Persian line per stdin line as JSON
   smart-voices synth [TEXT|-] --out PATH|- [--format FORMAT] [--file PATH]
                      [--float] [--sample-rate HZ] [--SETTING VALUE]...
                      [--set dotted.key VALUE]...
@@ -544,7 +544,8 @@ fn persian_phones(args: &[String], path: &Path) -> Result<(), String> {
     let profile = match args {
         [] => "",
         [flag] if flag == "--radio" => "radio",
-        _ => return Err("usage: smart-voices persian-phones [--radio]".into()),
+        [flag] if flag == "--ravi" => "",
+        _ => return Err("usage: smart-voices persian-phones [--radio | --ravi]".into()),
     };
     let settings = load(path)?;
     crate::pocket::speech_updates::restore(path, &settings.pocket);
@@ -555,6 +556,29 @@ fn persian_phones(args: &[String], path: &Path) -> Result<(), String> {
             .to_string()
             .as_bytes(),
     );
+    if args.first().is_some_and(|flag| flag == "--ravi") {
+        let voice = crate::engine::PersianVoice::PokkaRavi;
+        let root = crate::models::models_root().ok_or("Cannot locate the voice files.")?;
+        let ravi =
+            crate::pokka::Pokka::open(&root.join(voice.dir_name()).join(voice.model_file()))?;
+        let speech = crate::pocket::speech_updates::current();
+        let mut out = std::io::stdout().lock();
+        for line in std::io::stdin().lock().lines() {
+            let line = line.map_err(|_| "Cannot read UTF-8 text.")?;
+            let text = crate::pipeline::spoken_text(
+                &line,
+                crate::lang::Lang::Persian,
+                &replacements,
+                Default::default(),
+            );
+            let written = crate::persian::with_request(dictionary.clone(), "", "", || {
+                ravi.written(&text, &speech, &settings.pocket)
+            })?;
+            let record = serde_json::json!({"core": crate::persian::CORE,"revision":revision,"written":written});
+            writeln!(out, "{record}").map_err(|_| "Cannot write Ravi readings.")?;
+        }
+        return Ok(());
+    }
     let mut g = G2p::load().map_err(|_| "Cannot load the Persian pronunciation model.")?;
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {

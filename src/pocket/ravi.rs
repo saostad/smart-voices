@@ -16,6 +16,10 @@ use std::{
     sync::Mutex,
 };
 
+#[path = "ravi_context.rs"]
+pub(crate) mod context;
+use context::Decision;
+
 const DIGEST: &str = "62c0314714ca7657ec1efe06d81046bd2dfa01809a1368cc1541f206a655197b";
 const INVALID: &str = "Ravi voice data is missing or incompatible. Reinstall the local pack.";
 const ERROR: &str = "Ravi pronunciation failed. Check the voice pack and ONNX Runtime.";
@@ -190,9 +194,16 @@ impl Reader {
         self.lex.personal_objects.contains(stem)
     }
 
-    pub(crate) fn predict(&self, words: &[&str]) -> Result<Vec<Option<String>>, String> {
-        if !words.iter().any(|w| self.lex.words.contains_key(*w)) {
-            return Ok(vec![None; words.len()]);
+    pub(crate) fn predict(
+        &self,
+        words: &[&str],
+        confidence: Option<f32>,
+    ) -> Result<Vec<Decision>, String> {
+        if !(confidence.is_some()
+            && (words.len() > 1 || words.iter().any(|w| context::has_head(w)))
+            || words.iter().any(|w| self.lex.words.contains_key(*w)))
+        {
+            return Ok(vec![Decision::default(); words.len()]);
         }
         let vocab = &self.lex.tokenizer;
         let mut ids = vec![vocab.start];
@@ -205,8 +216,8 @@ impl Reader {
         ids.push(vocab.end);
         if ids.len() > vocab.max_tokens && words.len() > 1 {
             let half = words.len() / 2;
-            let mut left = self.predict(&words[..half])?;
-            left.extend(self.predict(&words[half..])?);
+            let mut left = self.predict(&words[..half], confidence)?;
+            left.extend(self.predict(&words[half..], confidence)?);
             return Ok(left);
         }
         let n = ids.len();
@@ -227,11 +238,8 @@ impl Reader {
         if hidden.len() != n * WIDTH || last.len() != hidden.len() {
             return Err(ERROR.into());
         }
-        let mut choices = vec![None; words.len()];
+        let mut choices = vec![Decision::default(); words.len()];
         for (i, span) in spans.into_iter().enumerate() {
-            let Some(item) = self.lex.words.get(words[i]) else {
-                continue;
-            };
             let mut features = [0f32; WIDTH];
             let len = span.len() as f32;
             let mix = self.lex.early_weight;
@@ -241,6 +249,12 @@ impl Reader {
                     *value += (mix * hidden[idx] + (1. - mix) * last[idx]) / len;
                 }
             }
+            if let Some(minimum) = confidence {
+                choices[i] = context::score(words, i, &features, minimum)?;
+            }
+            let Some(item) = self.lex.words.get(words[i]) else {
+                continue;
+            };
             let logits: Vec<f32> = item
                 .head
                 .iter()
@@ -266,7 +280,7 @@ impl Reader {
             let winner = confident(&combined, self.lex.mix_margin)
                 .or_else(|| confident(&logits, item.margin))
                 .or_else(|| super::winner(&votes, self.lex.min_margin));
-            choices[i] = winner.map(|j| item.word.labels[j].clone());
+            choices[i].phone = winner.map(|j| item.word.labels[j].clone());
         }
         Ok(choices)
     }

@@ -191,6 +191,28 @@ impl Pokka {
         self.model.config.defaults.sample_rate as u32
     }
 
+    pub(crate) fn written(
+        &self,
+        text: &str,
+        profile: &Profile,
+        settings: &PocketSettings,
+    ) -> Result<String, String> {
+        let written;
+        let text = if self.ravi.is_some() && !crate::persian::radio_request() {
+            written = ravi_reading::prepare(text, self.mini);
+            written.as_str()
+        } else {
+            text
+        };
+        crate::persian::pokka_text(
+            text,
+            profile,
+            &self.spec.spellings,
+            self.ravi.as_ref(),
+            settings,
+        )
+    }
+
     pub(crate) fn speak(
         &self,
         text: &str,
@@ -206,15 +228,7 @@ impl Pokka {
         // Dorna requests dry performances and already handles its own
         // sentence boundaries, cleanup and independent acoustic review.
         let reviewed = self.ravi.is_some() && !crate::persian::radio_request();
-        let written;
-        let text = if reviewed {
-            written = ravi_reading::prepare(text, self.mini);
-            written.as_str()
-        } else {
-            text
-        };
-        let text =
-            crate::persian::pokka_text(text, profile, &self.spec.spellings, self.ravi.as_ref())?;
+        let text = self.written(text, profile, settings)?;
         let split = |line: &str| {
             self.frontend
                 .split_text_for_tts(line, "fa", None, self.spec.max_tokens)
@@ -393,9 +407,14 @@ mod tests {
             Profile::parse(include_bytes!("../assets/persian/speech.json").to_vec()).unwrap();
         let spec = reading().unwrap();
         crate::persian::with_request(Default::default(), "", "", || {
-            let rendered =
-                crate::persian::pokka_text("«ابی»،  اَبی! کتابی؟", &profile, &spec.spellings, None)
-                    .unwrap();
+            let rendered = crate::persian::pokka_text(
+                "«ابی»،  اَبی! کتابی؟",
+                &profile,
+                &spec.spellings,
+                None,
+                &PocketSettings::default(),
+            )
+            .unwrap();
             assert_eq!(rendered, "«اِبی»،  اَبی! کتابی؟");
         });
     }
