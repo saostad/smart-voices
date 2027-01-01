@@ -265,6 +265,10 @@ struct NameCue {
     word: String,
     cue: String,
     initial: Option<String>,
+    #[serde(default)]
+    after: HashMap<String, String>,
+    #[serde(default)]
+    before: HashMap<String, String>,
 }
 // Key by the selected phone reading so personal overrides still take precedence.
 static NAME_CUES: LazyLock<HashMap<String, NameCue>> = LazyLock::new(|| {
@@ -420,7 +424,10 @@ pub(crate) fn pokka_text(
                     if i == 0 {
                         name.initial.as_deref().unwrap_or(&name.cue)
                     } else {
-                        &name.cue
+                        name.after
+                            .get(keys[i - 1])
+                            .or_else(|| keys.get(i + 1).and_then(|next| name.before.get(*next)))
+                            .unwrap_or(&name.cue)
                     }
                 } else {
                     replacement
