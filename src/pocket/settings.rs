@@ -39,6 +39,8 @@ pub struct PocketSettings {
     pub ravi_periodicity: usize,
     pub ravi_voiced: usize,
     pub ravi_attempts: usize,
+    pub ravi_phrase_chars: usize,
+    pub ravi_buffer_seconds: usize,
     pub ravi_ms_per_char: usize,
     pub ravi_mini_temperature: f32,
     pub ravi_mini_seed: u32,
@@ -91,6 +93,9 @@ impl Default for PocketSettings {
             ravi_periodicity: 55,
             ravi_voiced: 32,
             ravi_attempts: 3,
+            // Existing mobile hosts already split outside Dorna.
+            ravi_phrase_chars: if cfg!(dorna_mobile) { 0 } else { 120 },
+            ravi_buffer_seconds: 20,
             ravi_ms_per_char: 215,
             ravi_mini_temperature: 0.32,
             ravi_mini_seed: 2177,
@@ -118,6 +123,9 @@ impl PocketSettings {
         }
         if !(0.0..=1.5).contains(&self.ravi_mini_temperature) {
             return Err("pocket.ravi_mini_temperature must be between 0 and 1.5".into());
+        }
+        if self.ravi_phrase_chars != 0 && !(60..=300).contains(&self.ravi_phrase_chars) {
+            return Err("pocket.ravi_phrase_chars must be 0 or between 60 and 300".into());
         }
         if self.ravi_mini_stride == 0 {
             return Err("pocket.ravi_mini_stride must be positive".into());
@@ -154,6 +162,7 @@ impl PocketSettings {
             ("ravi_periodicity", self.ravi_periodicity, 20, 85),
             ("ravi_voiced", self.ravi_voiced, 10, 90),
             ("ravi_attempts", self.ravi_attempts, 1, 3),
+            ("ravi_buffer_seconds", self.ravi_buffer_seconds, 0, 40),
             ("ravi_ms_per_char", self.ravi_ms_per_char, 100, 600),
         ] {
             if !(low..=high).contains(&value) {
@@ -220,6 +229,20 @@ mod tests {
         assert!(crate::cli::set(&mut settings, "pocket.speech_timeout_seconds", "0").is_err());
     }
 
+    #[test]
+    fn ravi_phrases_and_reserve_are_bounded() {
+        let mut s = PocketSettings {
+            ravi_phrase_chars: 0,
+            ravi_buffer_seconds: 0,
+            ..Default::default()
+        };
+        assert!(s.validate().is_ok());
+        s.ravi_buffer_seconds = 41;
+        assert!(s.validate().unwrap_err().contains("ravi_buffer_seconds"));
+        s.ravi_buffer_seconds = 40;
+        s.ravi_phrase_chars = 59;
+        assert!(s.validate().unwrap_err().contains("ravi_phrase_chars"));
+    }
     #[test]
     fn ravi_link_confidence_is_bounded() {
         let mut s = PocketSettings::default();

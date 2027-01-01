@@ -264,6 +264,56 @@ pub(super) fn prepare(input: &str, mini: bool) -> String {
         .replace("آب‌گرفته، عبور نکنید!", "آب‌گرفته عبور نکنید!")
 }
 
+/// Split near the midpoint, preferring punctuation to clause boundaries.
+/// Never cut on a bare conjunction inside a name, date or number.
+pub(super) fn phrase_break(text: &str, target: usize) -> Option<(&str, &str)> {
+    if target == 0 || text.len() <= target {
+        return None;
+    }
+    let len = text.chars().count();
+    if len <= target {
+        return None;
+    }
+    let middle = len / 2;
+    let mut best = None;
+    let mut before = "";
+    let mut at = 0;
+    let mut chars = 0;
+    for word in text.split_whitespace() {
+        let gap = text[at..].find(word)?;
+        let start = at + gap;
+        let next = chars + text[at..start].chars().count();
+        if chars >= middle / 2 && len - next >= middle / 2 {
+            let punct = before.ends_with(['،', ',', '؛', ';', ':', '؟', '!']);
+            let clause = matches!(
+                word,
+                "که" | "چون"
+                    | "اما"
+                    | "ولی"
+                    | "زیرا"
+                    | "اگر"
+                    | "بنابراین"
+                    | "هرچند"
+                    | "همچنین"
+            ) || (word == "و"
+                && matches!(
+                    before,
+                    "دارند" | "دارد" | "است" | "بود" | "شد" | "کرد" | "می‌کند" | "می‌کنند"
+                ));
+            if punct || clause {
+                let candidate = (!punct, chars.abs_diff(middle), at, start);
+                if best.is_none_or(|b| candidate < b) {
+                    best = Some(candidate);
+                }
+            }
+        }
+        at = start + word.len();
+        chars = next + word.chars().count();
+        before = word;
+    }
+    best.map(|(_, _, end, start)| (&text[..end], &text[start..]))
+}
+
 // A rejected take has emitted nothing. Re-plan only that span and keep
 // its neighbours in order. Every split strictly reduces the word count.
 pub(super) fn shorter(piece: &str) -> Option<(&str, &str)> {
@@ -413,6 +463,26 @@ mod tests {
             prepare("وام (۷.۲۱٪).", false),
             "وام، هفت مُمَیِّز بیست و یک دَرصَد."
         );
+    }
+
+    #[test]
+    fn phrases_preserve_quotes_compound_numbers_and_names() {
+        let lead = "خبرنگار از برنامه‌های بلندمدت این شرکت برای معرفی یک محصول تازه گفت:";
+        let quote = "«هنوز اطلاعات دقیقی از هزینه‌ها و زمان عرضه در اختیار ما قرار نگرفته است.»";
+        let text = format!("{lead} {quote}");
+        assert_eq!(phrase_break(&text, 120), Some((lead, quote)));
+        assert_eq!(phrase_break(&text, 0), None);
+        assert_eq!(phrase_break(&text, text.chars().count()), None);
+        let a = "بازدیدکنندگان امسال فرصت بیشتری برای دیدن نمایشگاه دارند";
+        let b = "و بسیاری برای نخستین بار به این شهر سفر می‌کنند.";
+        assert_eq!(phrase_break(&format!("{a} {b}"), 90), Some((a, b)));
+        for text in [
+            "تعداد بازدیدکنندگان در سال گذشته بیست و چهار هزار و سیصد و پنجاه نفر اعلام شد.",
+            "در این صفحه فاصلهٔ بین دو سمت راست و چپ تصویر برای چاپ روی کاغذ تنظیم می‌شود.",
+            "او گفت: بسیاری از مردم امروز دستگاه‌های ساخت شرکت‌های گوناگون را با دقت بررسی می‌کنند.",
+        ] {
+            assert_eq!(phrase_break(text, 60), None);
+        }
     }
 
     #[test]

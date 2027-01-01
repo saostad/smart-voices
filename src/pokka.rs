@@ -228,6 +228,17 @@ impl Pokka {
         // Dorna requests dry performances and already handles its own
         // sentence boundaries, cleanup and independent acoustic review.
         let reviewed = self.ravi.is_some() && !crate::persian::radio_request();
+        if reviewed
+            && !self.mini
+            && let Some((first, rest)) =
+                ravi_reading::phrase_break(text, settings.ravi_phrase_chars)
+        {
+            self.speak(first, speed, profile, settings, stopped, emit)?;
+            if stopped() {
+                return Ok(());
+            }
+            return self.speak(rest, speed, profile, settings, stopped, emit);
+        }
         let text = self.written(text, profile, settings)?;
         let split = |line: &str| {
             self.frontend
@@ -416,6 +427,36 @@ mod tests {
             )
             .unwrap();
             assert_eq!(rendered, "«اِبی»،  اَبی! کتابی؟");
+        });
+    }
+
+    #[test]
+    fn existing_packs_receive_name_hints_without_changing_explicit_vowels() {
+        let profile =
+            Profile::parse(include_bytes!("../assets/persian/speech.json").to_vec()).unwrap();
+        let mut spec = reading().unwrap();
+        spec.spellings.clear();
+        crate::persian::with_request(Default::default(), "", "", || {
+            let read = |s| {
+                crate::persian::pokka_text(
+                    s,
+                    &profile,
+                    &spec.spellings,
+                    None,
+                    &PocketSettings::default(),
+                )
+                .unwrap()
+            };
+            assert_eq!(read("«متا»، اپل و گلکسی."), "«مِتآ»، آپل و گَلَکسی.");
+            assert_eq!(
+                read("گوشی Galaxy و شرکت Apple و Meta"),
+                "گوشی گَلَکسی و شرکت عَپِل و مِتآ"
+            );
+            assert_eq!(
+                read("اُپُل مَتا متابولیسم ممتاز گلکسی‌ها"),
+                "اُپُل مَتا متابولیسم ممتاز گلکسی‌ها"
+            );
+            assert_eq!(read("ال‌جی و نینتندو دی‌اس"), "اِل‌جِی و نینتندو دی اِس");
         });
     }
 

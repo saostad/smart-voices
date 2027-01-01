@@ -3,7 +3,8 @@
 //!
 //! A controller thread owns the voice engines (the English engine plus a
 //! lazily loaded Persian synth, routed per chunk) and the audio output. It
-//! synthesizes at most 2 chunks ahead of the one playing, checks the command
+//! normally synthesizes two chunks ahead. Full Ravi can keep a time-based
+//! reserve for short phrases. The player checks the command
 //! channel between chunks (so `stop`/`play` take effect within one chunk's
 //! synth time), and idles in `recv_timeout` (never a polling loop): the stream
 //! is dropped ~2 s after the last item finished, and the engines are dropped
@@ -568,7 +569,24 @@ struct Inflight {
     wake_up: bool,
 }
 
+// Exclude the current item, whose remaining time is unknown, and device
+// wake-up silence. Bound the extra queue by time and by item count even
+// if a voice returns empty or unusually short audio.
+fn needs_reserve(queue: &VecDeque<Inflight>, seconds: usize) -> bool {
+    if seconds == 0 || queue.len() >= MAX_INFLIGHT + seconds {
+        return false;
+    }
+    let ahead: Duration = queue
+        .iter()
+        .filter(|item| !item.wake_up)
+        .skip(1)
+        .map(|item| item.duration)
+        .sum();
+    ahead < Duration::from_secs(seconds as u64)
+}
+
 struct Controller<O: Output> {
+    ravi_buffer_seconds: usize,
     voice: String,
     speed: f32,
     unload_after: Option<Duration>,
@@ -628,6 +646,7 @@ impl<O: Output> Controller<O> {
         events: mpsc::Sender<PlayerEvent>,
     ) -> Self {
         Self {
+            ravi_buffer_seconds: 0,
             voice: config.voice,
             speed: config.speed,
             unload_after: config.unload_after,
@@ -763,6 +782,10 @@ impl<O: Output> Controller<O> {
             self.latency_load = Duration::ZERO;
             self.latency_synth = None;
             self.latency_pending = true;
+        }
+        if self.persian_voice == PersianVoice::PokkaRavi {
+            self.ravi_buffer_seconds =
+                crate::pocket::settings::current_settings().ravi_buffer_seconds;
         }
         self.chunks = prepare(&text, &self.sanitizer_options, &self.pronunciations);
         self.cursor = 0;
@@ -943,7 +966,11 @@ impl<O: Output> Controller<O> {
             || (self.state == PlayerState::Paused && !self.unloaded_while_paused))
             && self.pending_synth.is_none()
             && self.synth_next < self.chunks.len()
-            && self.inflight.len() < MAX_INFLIGHT
+            && (self.inflight.len() < MAX_INFLIGHT
+                || (self.state == PlayerState::Playing
+                    && self.persian_voice == PersianVoice::PokkaRavi
+                    && needs_reserve(&self.inflight, self.ravi_buffer_seconds)
+                    && chunk_language(&self.chunks[self.synth_next].text) == Lang::Persian))
     }
 
     /// Make sure the synth for `lang` is loaded, creating it on demand (the
@@ -1607,6 +1634,27 @@ mod tests {
         // Only one enqueue of silence: the stream stayed open.
         assert_eq!(shared.lock().unwrap().enqueued.len(), 3);
         player.shutdown();
+    }
+
+    #[test]
+    fn ravi_reserve_excludes_the_playing_item_and_wake_up() {
+        let item = |s, wake_up| Inflight {
+            id: 1,
+            index: 0,
+            duration: Duration::from_secs(s),
+            wake_up,
+        };
+        let mut q = VecDeque::from([
+            item(1, true),
+            item(30, false),
+            item(2, false),
+            item(3, false),
+        ]);
+        assert!(needs_reserve(&q, 6));
+        assert!(!needs_reserve(&q, 5));
+        assert!(!needs_reserve(&q, 0));
+        q.extend((0..6).map(|_| item(0, false)));
+        assert!(!needs_reserve(&q, 6));
     }
 
     #[test]

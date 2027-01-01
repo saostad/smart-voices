@@ -401,6 +401,8 @@ The private Pokka Ravi reader uses these additional `[pocket]` settings in Smart
 |---|---|---|
 | `ravi_ezafe_confidence` | 94 | Minimum score (%) for predicted ezafe links, 80–99. Higher values give fewer automatic links. Written marks and fixed phrases take priority. |
 | `ravi_advice_pause_ms` | 360 | Gap after a warning, in milliseconds (100–700) |
+| `ravi_phrase_chars` | 120 | Full Ravi splits long passages near punctuation and clause boundaries (60–300 characters, 0 disables splitting). |
+| `ravi_buffer_seconds` | 20 | Extra desktop playback lookahead for short Ravi phrases (0–40 seconds, 0 disables the extra queue). Playback starts with the first available audio. |
 | `ravi_pitch_hz` | 180 | Maximum sustained median pitch (110–320 Hz) |
 | `ravi_pitch_ms` | 800 | Pitch analysis window (300–3000 ms) |
 | `ravi_periodicity` | 55 | Minimum periodicity for a voiced frame (20–85%) |

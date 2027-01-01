@@ -260,6 +260,17 @@ static ARTISTS: LazyLock<Lexicon> =
     LazyLock::new(|| lexicon(include_str!("../assets/persian/artists.tsv")));
 static PHRASES: LazyLock<Lexicon> =
     LazyLock::new(|| lexicon(include_str!("../assets/persian/phrases.tsv")));
+#[derive(Deserialize)]
+struct NameCue {
+    word: String,
+    cue: String,
+    initial: Option<String>,
+}
+// Key by the selected phone reading so personal overrides still take precedence.
+static NAME_CUES: LazyLock<HashMap<String, NameCue>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../assets/persian/pokka-names.json"))
+        .expect("checked Pokka names")
+});
 static MARKED: LazyLock<Lexicon> =
     LazyLock::new(|| lexicon(include_str!("../assets/persian/marked.tsv")));
 
@@ -399,13 +410,27 @@ pub(crate) fn pokka_text(
                 } else {
                     decision.and_then(|d| d.spelling)
                 };
-                let written = replacement
-                    .filter(|v| {
-                        !word.is_empty()
-                            && !word.chars().any(diacritic)
-                            && basic(v).replace('و', "") == word.replace('و', "")
-                    })
-                    .unwrap_or(word);
+                // Names have a separate, exact spelling check. These cues are
+                // for synthesis only, including on already installed Ravi packs.
+                let name = ph
+                    .as_ref()
+                    .and_then(|v| NAME_CUES.get(v))
+                    .filter(|n| n.word == word);
+                let written = if let Some(name) = name {
+                    if i == 0 {
+                        name.initial.as_deref().unwrap_or(&name.cue)
+                    } else {
+                        &name.cue
+                    }
+                } else {
+                    replacement
+                        .filter(|v| {
+                            !word.is_empty()
+                                && !word.chars().any(diacritic)
+                                && basic(v).replace('و', "") == word.replace('و', "")
+                        })
+                        .unwrap_or(word)
+                };
                 let can_change = !word.is_empty() && ph.is_none() && *part == word;
                 let family = !word.chars().any(diacritic)
                     && !word.ends_with('ه')
@@ -1008,6 +1033,10 @@ mod tests {
 
     #[test]
     fn stock_names_and_user_priorities() {
+        for (phone, n) in NAME_CUES.iter() {
+            assert!(PHRASES.contains(&(n.word.as_str(), phone.as_str())));
+            assert!(!n.cue.trim().is_empty());
+        }
         for &(k, p) in ARTISTS.iter().chain(PHRASES.iter()) {
             assert_eq!(
                 k.split_whitespace().count(),
